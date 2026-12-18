@@ -24,6 +24,8 @@ Run the local unit tests with:
 python3 -m pytest -q
 ```
 
+The transport suite currently covers MCU command confirmation, RX ordering,
+buffer isolation, fragmentation, timeouts, queue limits, shutdown, and recovery.
 The tests use fake Klipper/AFC objects and do not establish hardware timing,
 tag read range, physical return accuracy, or CAN/USB load. Those properties
 must be reported separately from unit-test results.
