@@ -16,6 +16,15 @@ code for this project.
 
 ## Tag parser
 
-Any tag parser source brought into this repository must retain its original
-copyright and license notices. Optional parser dependencies must remain
-optional, and a rich-read failure must not discard a successfully read UID.
+`tag_parser.py` and `tigertag_registry.py` are adapted from Happy Hare's NFC
+tag parser at the baseline above. Their original copyright and GPL notices are
+retained. The parser's TigerTag registry data is identified in its source as
+CC0 and originates from the TigerTag-RFID-Guide project.
+
+The parser's optional dependencies remain optional. A rich-read failure must
+not discard a successfully read UID.
+
+The Bambu key-derivation algorithm is reimplemented from the published
+procedure in [MrBambuSpoolPal](https://github.com/MrBambuSpoolPal/MrBambuSpoolPal-BambuSpoolPal_AndroidApp),
+which is licensed under GPLv3. No source code from that project is copied.
+The referenced revision is recorded in `tag_parser.py`.
