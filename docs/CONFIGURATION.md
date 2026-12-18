@@ -18,9 +18,18 @@ or `48` dB and defaults to `23` dB. Initialization writes both the PN532
 Type-A analog profile and the live receiver register, so a later scan does not
 replace the configured gain with the PN532 power-on default.
 
-`scan_distance` defaults to `0`, which keeps motion scanning disabled.
-`scan_timeout`, `scan_speed`, and `scan_accel` only affect the optional scan
-command.
+`tag_parsing` defaults to `True`. It enables best-effort reads for supported
+NDEF/NTAG and MIFARE Classic tags, including TigerTag, OpenSpool, OpenTag3D,
+OpenPrintTag, Bambu, QIDI, and Creality formats. It also accepts a positive
+`spool_id` or `spoolman_id` in NDEF JSON. A rich-read or parser failure does not
+discard the UID. `pycryptodome` is optional and is needed for the encrypted
+Bambu and Creality formats. `cbor2` is optional for OpenPrintTag CBOR payloads.
+This add-on does not support PrusaTag/SLIX2.
+
+`scan_distance` defaults to `0`, which keeps motion scanning disabled, and is
+limited to 200 mm. `scan_speed` and `scan_accel` apply only to the optional
+motion scan. `scan_timeout` is the PN532 target-detection timeout used by
+stationary reads and motion scans.
 
 ## Optional virtual endstop
 
@@ -31,8 +40,9 @@ used by `AFC_PN532_SCAN` or by an explicit AFC homing command.
 
 A motion scan must be bounded and explicitly enabled. Use it only while the
 printer is idle, the lane is not loaded to the hub, and the reader is on that
-lane's independent filament path. The command restores the lane position after
-the read. The add-on never changes AFC `load_to_hub` settings.
+lane's independent filament path. Filament must be present at the lane's LOAD
+sensor. The command restores the lane position after the read. The add-on never
+changes AFC `load_to_hub` settings.
 
 ## Commands
 
@@ -45,16 +55,26 @@ AFC_PN532_STATUS
 
 `AFC_PN532_READ` performs a stationary UID read. When Spoolman lookup is
 enabled, the UID is resolved through the Moonraker Spoolman proxy in a
-background worker. A lane is updated only when exactly one spool contains the
-UID in the configured `spoolman_rfid_key` field. Unknown, duplicate, stale, or
-failed lookups leave the existing AFC lane assignment unchanged.
+background worker. Matching checks Spoolman's native tag list and legacy
+extra fields, including Happy Hare's `rfid_tag` field and the configured
+`spoolman_rfid_key`. A lane is updated only when exactly one spool contains
+the UID. Unknown, duplicate, conflicting, or failed lookups leave the existing
+AFC lane assignment unchanged. If no UID match exists, a valid embedded
+`spool_id` or `spoolman_id` is accepted only after the referenced Spoolman
+record is confirmed to exist.
+
+Supported tag metadata is also reported in the command response. Results from
+an older read are ignored, and a pending result is discarded if the tag is
+removed or the AFC lane's spool assignment changes before it returns.
 
 For automatic use, call `AFC_PN532_READ LANE=<lane>` from an AFC user hook such
-as the lane's `post_prep_macro` after confirming that the hook's motion and
-locking behavior is suitable for the installation. This add-on does not replace
-AFC's own prep state machine.
+as the lane's `post_prep_macro`. This is a stationary read and does not start
+additional lane motion. Preserve any existing macro behavior when adding the
+command. This add-on does not replace AFC's prep state machine.
 
 ## Spoolman behavior
 
 Spoolman lookup is deliberately UID-first. Rich tag parsing is separate from
-this path, so a rich-read failure never discards a successfully read UID.
+this path, so a rich-read failure never discards a successfully read UID. An
+embedded spool ID is only a fallback when the UID is not already registered,
+and a mismatch between a registered UID and an embedded spool ID is rejected.

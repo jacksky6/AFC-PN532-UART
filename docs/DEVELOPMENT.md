@@ -14,6 +14,10 @@ older UART branches or unrelated upstream branches.
 - Keep lane selection, motion, and Spoolman assignment in the AFC adapter.
 - Keep network requests off the Klipper reactor thread.
 - Keep all scan moves bounded and opt-in.
+- Preserve a successfully read UID when rich tag capture or parsing fails.
+- Match native Spoolman tags and legacy UID fields without assigning ambiguous
+  or conflicting results.
+- Discard delayed Spoolman replies after a newer read or manual lane change.
 - Do not add EMU, I2C, SPI, USB-serial, or tag-writing support.
 
 ## Tests
@@ -24,8 +28,9 @@ Run the local unit tests with:
 python3 -m pytest -q
 ```
 
-The transport suite currently covers MCU command confirmation, RX ordering,
-buffer isolation, fragmentation, timeouts, queue limits, shutdown, and recovery.
+The tests cover MCU command confirmation, RX ordering, buffer isolation,
+fragmentation, timeouts, queue limits, shutdown, recovery, exact Spoolman UID
+matching, and rich tag parser behavior.
 The tests use fake Klipper/AFC objects and do not establish hardware timing,
 tag read range, physical return accuracy, or CAN/USB load. Those properties
 must be reported separately from unit-test results.

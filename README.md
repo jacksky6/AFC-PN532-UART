@@ -12,7 +12,7 @@ AFC source files and does not require Happy Hare.
 - AFC BoxTurtle lanes only.
 - PN532 HSU/UART readers connected to the RFID-UART-HUB MCU bridge.
 - One physical reader and one MCU UART channel per configured lane.
-- Spoolman UID lookup and AFC lane assignment.
+- Spoolman UID lookup, supported rich-tag parsing, and AFC lane assignment.
 - Optional, bounded filament motion scanning through an AFC virtual endstop.
 
 I2C, SPI, host USB-to-TTL serial adapters, EMU, reader sharing, tag writing,
@@ -35,8 +35,11 @@ bridge's hardware UART ports.
 - [Development and testing](docs/DEVELOPMENT.md)
 - [Source attribution](docs/SOURCE_ATTRIBUTION.md)
 
-## Status
+## Validation status
 
-The initial implementation is under development. Hardware operation and AFC
-motion scanning must be documented as validated only after testing on a
-BoxTurtle installation with the RFID-UART-HUB.
+The software includes unit tests for the PN532 protocol, MCU bridge transport,
+Spoolman matching, UID preservation during rich reads, and supported tag
+parsing. It has not yet been validated on a physical BoxTurtle installation as
+part of this repository work. Confirm the reader wiring, Spoolman mapping, and
+lane travel limits before enabling motion scanning. Motion scanning remains
+disabled by default.
