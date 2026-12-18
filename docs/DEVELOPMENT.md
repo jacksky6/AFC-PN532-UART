@@ -28,6 +28,10 @@ Run the local unit tests with:
 python3 -m pytest -q
 ```
 
+Installer tests run on Linux and use temporary directories and local Git
+remotes. To run just those tests without pytest, use
+`python3 -m unittest discover -s tests -p test_install.py`.
+
 The tests cover MCU command confirmation, RX ordering, buffer isolation,
 fragmentation, timeouts, queue limits, shutdown, recovery, exact Spoolman UID
 matching, and rich tag parser behavior.

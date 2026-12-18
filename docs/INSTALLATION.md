@@ -25,6 +25,16 @@ cd AFC-PN532-UART
 ./install.sh
 ```
 
+The installer first checks the current branch's configured upstream. Forks,
+custom remotes and branches with different local names are supported. When
+an update is available, it fast-forwards the checkout and runs the updated
+installer once. This step happens before installation confirmation.
+
+Run `./install.sh -z` to skip the check and use local files, including when
+offline. A failed fetch, diverged history or tracked changes that block an
+update stop the installer. Local commits ahead of the upstream are kept.
+An archive, detached checkout or branch without an upstream uses local files.
+
 If Klipper is not in `~/klipper`, set `KLIPPER_DIR` when running the installer:
 
 ```sh
