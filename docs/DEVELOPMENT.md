@@ -1,0 +1,35 @@
+# Development
+
+## Reference implementation
+
+The sole Happy Hare code baseline for the MCU-UART PN532 implementation is
+[`feat/pn532-mcu-uart-pr`](https://github.com/jacksky6/Happy-Hare/tree/feat/pn532-mcu-uart-pr).
+The baseline commit recorded during initial extraction is
+`978bd76608516575ed7a9a00db11e5f8291288cc`. Do not compare this work against
+older UART branches or unrelated upstream branches.
+
+## Boundaries
+
+- Keep PN532 protocol and MCU transport independent from AFC lane state.
+- Keep lane selection, motion, and Spoolman assignment in the AFC adapter.
+- Keep network requests off the Klipper reactor thread.
+- Keep all scan moves bounded and opt-in.
+- Do not add EMU, I2C, SPI, USB-serial, or tag-writing support.
+
+## Tests
+
+Run the local unit tests with:
+
+```sh
+python3 -m pytest -q
+```
+
+The tests use fake Klipper/AFC objects and do not establish hardware timing,
+tag read range, physical return accuracy, or CAN/USB load. Those properties
+must be reported separately from unit-test results.
+
+## Commit practice
+
+Keep commits focused on one implementation layer. Preserve upstream source
+notices when adapting Happy Hare NFC code and update `docs/SOURCE_ATTRIBUTION.md`
+whenever the extracted source set changes.
