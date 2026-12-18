@@ -32,7 +32,7 @@ KLIPPER_DIR=/path/to/klipper ./install.sh
 ```
 
 The installer refuses to replace existing files. It creates only the extension
-symlinks under `klippy/extras`.
+symlinks under `klippy/extras` and never overwrites AFC extras.
 
 ## Enable the extension
 

@@ -1,45 +1,60 @@
 # Configuration
 
-The configuration interface is being implemented against AFC's current lane
-and homing APIs. This file and `config/afc_pn532.cfg` are kept in sync with the
-shipped code.
+This add-on supports AFC BoxTurtle installations with one PN532 HSU/UART
+reader per lane. It does not configure AFC lanes for you. The lane names in
+`[afc_pn532 <lane>]` and `[AFC_stepper <lane>]` must match exactly.
 
 ## Hardware and firmware boundary
 
-The custom firmware belongs on the RFID-UART-HUB MCU, which bridges its local
-hardware UART to Klipper over CAN or native USB. The BoxTurtle MMU controller
-continues to use ordinary Klipper firmware. Configure the bridge as a regular
-`[mcu ...]` in the printer configuration.
+Install the custom firmware only on the RFID-UART-HUB MCU. The BoxTurtle MMU
+controller remains on standard Klipper firmware. The bridge is configured as a
+normal `[mcu ...]` over CAN or native USB. Each physical PN532 uses one unique
+hardware UART channel on that bridge.
 
-## Reader mapping
+## Reader sections
 
-Create one `[afc_pn532 <lane>]` section for every BoxTurtle lane with a reader.
-The lane name must match the corresponding `[AFC_stepper <lane>]` name. Each
-section claims one unique `(uart_mcu, uart_channel)` pair. A reader is never
-shared by multiple lanes.
+Use one section for each lane. `rx_gain` accepts `18`, `23`, `33`, `38`, `43`,
+or `48` dB and defaults to `23` dB. Initialization writes both the PN532
+Type-A analog profile and the live receiver register, so a later scan does not
+replace the configured gain with the PN532 power-on default.
 
-The supported gain values are `18`, `23`, `33`, `38`, `43`, and `48` dB. The
-initial default is `23` dB, based on the tested RFID-UART-HUB setup. Gain is
-written to both the PN532 Type A profile and the live receiver register.
+`scan_distance` defaults to `0`, which keeps motion scanning disabled.
+`scan_timeout`, `scan_speed`, and `scan_accel` only affect the optional scan
+command.
 
-## Motion scan
+## Optional virtual endstop
 
-A motion scan is disabled unless `scan_distance` is greater than zero. When
-enabled, the add-on uses the named lane's AFC stepper and a reader-backed
-virtual endstop to stop within a bounded forward move. It then reads the tag
-while stationary and returns the same measured distance to restore the starting
-position.
+Add `afc_pn532:<lane>` to the corresponding `homing_endstop_pins` list to
+make that reader available as a software homing endstop. The add-on polls
+PN532 presence without blocking a Klipper homing callback. The endstop is only
+used by `AFC_PN532_SCAN` or by an explicit AFC homing command.
 
-Only enable motion scanning when the reader lies on the independent filament
-path between that lane's LOAD datum and the shared entrance. The lane must be
-at LOAD, not loaded to the hub or toolhead, and AFC and the printer must be idle.
-Automatic prep scanning additionally requires AFC's `load_to_hub: False` for
-that lane. The add-on must never infer or change this setting automatically.
+A motion scan must be bounded and explicitly enabled. Use it only while the
+printer is idle, the lane is not loaded to the hub, and the reader is on that
+lane's independent filament path. The command restores the lane position after
+the read. The add-on never changes AFC `load_to_hub` settings.
+
+## Commands
+
+```text
+AFC_PN532_INIT [LANE=<lane>]
+AFC_PN532_READ LANE=<lane>
+AFC_PN532_SCAN LANE=<lane>
+AFC_PN532_STATUS
+```
+
+`AFC_PN532_READ` performs a stationary UID read. When Spoolman lookup is
+enabled, the UID is resolved through the Moonraker Spoolman proxy in a
+background worker. A lane is updated only when exactly one spool contains the
+UID in the configured `spoolman_rfid_key` field. Unknown, duplicate, stale, or
+failed lookups leave the existing AFC lane assignment unchanged.
+
+For automatic use, call `AFC_PN532_READ LANE=<lane>` from an AFC user hook such
+as the lane's `post_prep_macro` after confirming that the hook's motion and
+locking behavior is suitable for the installation. This add-on does not replace
+AFC's own prep state machine.
 
 ## Spoolman behavior
 
-The add-on resolves a tag UID against Spoolman and assigns a lane only when one
-exact spool match is found. Missing, ambiguous, already-assigned, offline, or
-stale results leave AFC's current lane assignment unchanged. Rich tag parsing
-is informational. UID lookup remains available when a rich read is unsupported
-or fails.
+Spoolman lookup is deliberately UID-first. Rich tag parsing is separate from
+this path, so a rich-read failure never discards a successfully read UID.
