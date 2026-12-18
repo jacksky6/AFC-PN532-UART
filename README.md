@@ -12,6 +12,8 @@ AFC source files and does not require Happy Hare.
 - AFC BoxTurtle lanes only.
 - PN532 HSU/UART readers connected to the RFID-UART-HUB MCU bridge.
 - One physical reader and one MCU UART channel per configured lane.
+- The configuration template maps a standard four-lane BoxTurtle to UART
+  channels 0-3. Remove or edit sections for other lane counts and names.
 - Spoolman UID lookup, supported rich-tag parsing, and AFC lane assignment.
 - Optional, bounded filament motion scanning through an AFC virtual endstop.
 

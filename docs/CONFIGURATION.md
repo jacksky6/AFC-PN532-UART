@@ -1,8 +1,12 @@
 # Configuration
 
 This add-on supports AFC BoxTurtle installations with one PN532 HSU/UART
-reader per lane. It does not configure AFC lanes for you. The lane names in
-`[afc_pn532 <lane>]` and `[AFC_stepper <lane>]` must match exactly.
+reader per lane. The supplied configuration template shows the standard
+four-lane layout, mapping `lane1` through `lane4` to UART channels `0` through
+`3`. Remove unused sections or edit lane names and channel assignments to
+match the installation. The add-on does not configure AFC lanes for you. The
+lane names in `[afc_pn532 <lane>]` and `[AFC_stepper <lane>]` must match
+exactly.
 
 ## Hardware and firmware boundary
 
