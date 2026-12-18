@@ -106,3 +106,62 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ahead", result.stdout)
         self.assertEqual(self.git(self.repo, "rev-parse", "HEAD"), original)
+
+    def test_confirmation_displays_paths_and_only_requests_manual_restart(self):
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(self.klipper), result.stdout)
+        self.assertIn(str(self.afc), result.stdout)
+        self.assertIn("Install AFC-PN532-UART? [y/N]", result.stdout)
+        self.assertEqual(result.stdout.count("?"), 1)
+        self.assertIn("Restart Klipper manually", result.stdout)
+        for name in ("afc_pn532.py", "afc_pn532_impl"):
+            self.assertEqual((self.extras / name).readlink(), self.source / name)
+
+    def test_missing_klipper_prompts_for_custom_path(self):
+        custom = self.home / "other klipper"
+        self.klipper.rename(custom)
+        result = self.install(f"{custom}\ny\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((custom / "klippy/extras/afc_pn532.py").is_symlink())
+
+    def test_incomplete_klipper_and_broken_afc_stop_installation(self):
+        entry = self.klipper / "klippy/klippy.py"
+        entry.unlink()
+        self.assertNotEqual(self.install("\n").returncode, 0)
+        entry.touch()
+        (self.afc / "extras/AFC.py").unlink()
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AFC.py", result.stderr)
+        self.assertNotIn("[y/N]", result.stdout)
+        self.assertFalse((self.extras / "afc_pn532.py").is_symlink())
+
+    def test_reinstall_replaces_old_and_broken_links_only_after_confirmation(self):
+        old = self.home / "old plugin"
+        old.mkdir()
+        (old / "afc_pn532_impl").mkdir()
+        for name in ("afc_pn532.py", "afc_pn532_impl"):
+            (self.extras / name).symlink_to(old / name)
+        for answer in ("", "\n", "n\n"):
+            self.install(answer)
+            for name in ("afc_pn532.py", "afc_pn532_impl"):
+                self.assertEqual((self.extras / name).readlink(), old / name)
+        result = self.install("Y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Reinstall AFC-PN532-UART?", result.stdout)
+        self.assertEqual(self.install().returncode, 0)
+        for name in ("afc_pn532.py", "afc_pn532_impl"):
+            self.assertEqual((self.extras / name).readlink(), self.source / name)
+        self.assertEqual(list((old / "afc_pn532_impl").iterdir()), [])
+        self.assertEqual(list((self.source / "afc_pn532_impl").iterdir()),
+                         [self.source / "afc_pn532_impl/__init__.py"])
+
+    def test_real_directory_conflict_leaves_first_link_intact(self):
+        original = self.extras / "afc_pn532.py"
+        original.symlink_to(self.home / "previous")
+        (self.extras / "afc_pn532_impl").mkdir()
+        result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("afc_pn532_impl", result.stderr)
+        self.assertEqual(original.readlink(), self.home / "previous")

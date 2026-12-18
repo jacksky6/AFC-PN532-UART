@@ -51,20 +51,61 @@ case "$*" in
     *) fail "Usage: ./install.sh [-z]" ;;
 esac
 
+is_klipper() {
+    [ -f "$1/klippy/klippy.py" ] && [ -d "$1/klippy/extras" ]
+}
+
 KLIPPER_DIR=${KLIPPER_DIR:-"$HOME/klipper"}
+if ! is_klipper "$KLIPPER_DIR"; then
+    echo "Klipper not found at $KLIPPER_DIR."
+    printf 'Enter the Klipper directory (empty to exit): '
+    IFS= read -r KLIPPER_DIR && [ -n "$KLIPPER_DIR" ] || exit 1
+    case "$KLIPPER_DIR" in
+        "~/"*) KLIPPER_DIR="$HOME/${KLIPPER_DIR#\~/}" ;;
+    esac
+    is_klipper "$KLIPPER_DIR" || fail "Invalid Klipper directory: $KLIPPER_DIR"
+fi
+KLIPPER_DIR=$(readlink -f "$KLIPPER_DIR")
 TARGET="$KLIPPER_DIR/klippy/extras"
-[ -d "$TARGET" ] || { echo "Klipper extras directory not found: $TARGET" >&2; exit 1; }
-for dst in "$TARGET/afc_pn532.py" "$TARGET/afc_pn532_impl"; do
-    if [ -e "$dst" ] || [ -L "$dst" ]; then
-        echo "Refusing to replace existing path: $dst" >&2
-        exit 1
+echo "Klipper: $KLIPPER_DIR"
+[ -f "$TARGET/AFC.py" ] ||
+    fail "Missing or broken $TARGET/AFC.py. Install AFC for this Klipper first."
+afc_file=$(readlink -f "$TARGET/AFC.py")
+case "$afc_file" in
+    "$TARGET/AFC.py") echo "AFC module: $afc_file" ;;
+    */extras/AFC.py) echo "AFC: ${afc_file%/extras/AFC.py}" ;;
+    *) echo "AFC module: $afc_file" ;;
+esac
+
+SOURCE="$ROOT/klippy/extras"
+[ -f "$SOURCE/afc_pn532.py" ] && [ -f "$SOURCE/afc_pn532_impl/__init__.py" ] ||
+    fail "Incomplete AFC-PN532-UART checkout: $SOURCE"
+[ -w "$TARGET" ] || fail "Cannot write to $TARGET"
+action=Install
+for name in afc_pn532.py afc_pn532_impl; do
+    dst="$TARGET/$name"
+    if [ -L "$dst" ]; then
+        action=Reinstall
+        echo "Will replace link: $dst -> $(readlink "$dst")"
+    elif [ -e "$dst" ]; then
+        fail "Refusing to overwrite a file or directory: $dst"
     fi
 done
-link_one() {
-    src=$1; dst=$2
-    ln -s "$src" "$dst"
-    echo "Linked $dst"
-}
-link_one "$ROOT/klippy/extras/afc_pn532.py" "$TARGET/afc_pn532.py"
-link_one "$ROOT/klippy/extras/afc_pn532_impl" "$TARGET/afc_pn532_impl"
-echo "AFC-PN532-UART installed. Include config/afc_pn532.cfg in printer.cfg."
+
+echo "AFC-PN532-UART: $ROOT"
+printf '%s AFC-PN532-UART? [y/N] ' "$action"
+IFS= read -r answer || answer=
+case "$answer" in
+    [yY]|[yY][eE][sS]) ;;
+    *) echo "Installation cancelled."; exit 0 ;;
+esac
+
+for name in afc_pn532.py afc_pn532_impl; do
+    # Treat the package link as a path even when it points to a directory.
+    ln -sfT "$SOURCE/$name" "$TARGET/$name"
+    echo "Linked $TARGET/$name"
+done
+
+echo "AFC-PN532-UART installed."
+echo "For first-time setup, copy and edit $ROOT/config/afc_pn532.cfg and include it in printer.cfg."
+echo "Restart Klipper manually when the printer is idle."

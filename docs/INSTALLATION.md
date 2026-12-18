@@ -35,14 +35,24 @@ offline. A failed fetch, diverged history or tracked changes that block an
 update stop the installer. Local commits ahead of the upstream are kept.
 An archive, detached checkout or branch without an upstream uses local files.
 
-If Klipper is not in `~/klipper`, set `KLIPPER_DIR` when running the installer:
+The installer looks for `klippy/klippy.py` and `klippy/extras` under
+`~/klipper`. If it cannot find them, enter the Klipper directory at the
+prompt. For a custom installation, you can also set `KLIPPER_DIR` directly.
 
 ```sh
 KLIPPER_DIR=/path/to/klipper ./install.sh
 ```
 
-The installer refuses to replace existing files. It creates only the extension
-symlinks under `klippy/extras` and never overwrites AFC extras.
+Check the displayed Klipper and AFC paths before answering `y`. The installer
+resolves `klippy/extras/AFC.py` in the selected Klipper installation. A missing
+module or broken link means you need to install or repair AFC there first.
+
+Run the same command to reinstall. After confirmation the installer recreates
+both `afc_pn532.py` and `afc_pn532_impl` symlinks, including broken links and
+links to an older checkout. A regular file or directory at either destination
+stops installation before either link changes. Pressing Enter cancels the
+link changes. Any Git update from the first step remains in place, so existing
+links to this checkout will already point to the updated code.
 
 ## Enable the extension
 
@@ -57,9 +67,13 @@ sections.
 The include must be processed before the relevant `[AFC_stepper ...]` section
 so Klipper can resolve the virtual endstop pin during configuration.
 
+Restart the Klipper service manually when the printer is idle and your
+configuration is ready. The installer never prompts for or performs a restart.
+
 ## Uninstall
 
-Run the project uninstaller from its checkout:
+Run the project uninstaller from its checkout. For a custom Klipper path,
+set `KLIPPER_DIR` to the same directory you used during installation.
 
 ```sh
 ./uninstall.sh
