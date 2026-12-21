@@ -120,9 +120,9 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(str(self.klipper), result.stdout)
         self.assertIn(str(self.afc), result.stdout)
         self.assertIn(str(self.afc_config), result.stdout)
-        self.assertIn("Create AFC-PN532-UART extension symlinks? [y/N]", result.stdout)
-        self.assertIn("Copy the default four-lane configuration", result.stdout)
-        self.assertEqual(result.stdout.count("?"), 2)
+        self.assertIn("Proceed with AFC-PN532-UART setup", result.stdout)
+        self.assertNotIn("Copy the default four-lane configuration", result.stdout)
+        self.assertEqual(result.stdout.count("?"), 1)
         self.assertIn("Restart Klipper manually", result.stdout)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)
@@ -200,7 +200,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual((self.extras / name).readlink(), old / name)
         result = self.install("Y\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Replace the old AFC-PN532-UART extension symlinks?", result.stdout)
+        self.assertIn("Proceed with AFC-PN532-UART setup", result.stdout)
         self.assertEqual(self.install().returncode, 0)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)

@@ -187,38 +187,34 @@ else
 fi
 
 echo "AFC-PN532-UART: $ROOT"
-case "$LINK_ACTION" in
-    Create) printf 'Create AFC-PN532-UART extension symlinks? [y/N] ' ;;
-    Replace) printf 'Replace the old AFC-PN532-UART extension symlinks? [y/N] ' ;;
-    Current) ;;
-esac
-if [ "$LINK_ACTION" != Current ]; then
+INSTALL_ALLOWED=1
+if [ "$LINK_ACTION" != Current ] || [ "$CONFIG_ACTION" = OfferCreate ]; then
+    printf 'Proceed with AFC-PN532-UART setup (extension links and any missing reader config)? [y/N] '
     IFS= read -r answer || answer=
     case "$answer" in
-        [yY]|[yY][eE][sS]) ;;
-        *) LINK_ACTION=Skip; echo "Extension symlinks will not be changed." ;;
+        [yY]|[yY][eE][sS])
+            if [ "$CONFIG_ACTION" = OfferCreate ]; then
+                CONFIG_ACTION=Create
+            fi
+            ;;
+        *)
+            LINK_ACTION=Skip
+            CONFIG_ACTION=Keep
+            INSTALL_ALLOWED=0
+            echo "AFC-PN532-UART setup was cancelled."
+            ;;
     esac
 fi
 
-case "$CONFIG_ACTION" in
-    OfferCreate)
-        printf 'Copy the default four-lane configuration to %s? [y/N] ' "$CONFIG_TARGET"
-        IFS= read -r answer || answer=
-        case "$answer" in
-            [yY]|[yY][eE][sS]) CONFIG_ACTION=Create ;;
-            *) CONFIG_ACTION=Keep; echo "Reader configuration will not be created." ;;
-        esac
-        ;;
-    OfferUpgrade)
-        printf 'Upgrade reader configuration %s -> %s and keep a backup? [y/N] ' \
-            "$config_version_description" "$template_config_version"
-        IFS= read -r answer || answer=
-        case "$answer" in
-            [yY]|[yY][eE][sS]) CONFIG_ACTION=Upgrade ;;
-            *) CONFIG_ACTION=Keep; echo "Existing reader configuration will be preserved." ;;
-        esac
-        ;;
-esac
+if [ "$INSTALL_ALLOWED" -eq 1 ] && [ "$CONFIG_ACTION" = OfferUpgrade ]; then
+    printf 'Upgrade reader configuration %s -> %s and keep a backup? [y/N] ' \
+        "$config_version_description" "$template_config_version"
+    IFS= read -r answer || answer=
+    case "$answer" in
+        [yY]|[yY][eE][sS]) CONFIG_ACTION=Upgrade ;;
+        *) CONFIG_ACTION=Keep; echo "Existing reader configuration will be preserved." ;;
+    esac
+fi
 
 if [ "$LINK_ACTION" = Create ] || [ "$LINK_ACTION" = Replace ]; then
     for name in afc_pn532.py afc_pn532_impl; do
