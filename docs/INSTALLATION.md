@@ -76,10 +76,16 @@ change reader sections to match your setup.
 
 The template and generated configuration carry a numeric configuration
 version. An older or unversioned existing file prompts before upgrade. If you
-accept, the installer saves a timestamped backup and replaces the file with
-the current four-lane template. A matching version or a newer existing version
-is preserved without changes. Increment `config-version` when changing the
-shipped configuration schema or defaults.
+accept, the installer saves a timestamped backup and merges against the
+matching historical template. User-selected values and custom options are
+retained. Options that still match an old default adopt a changed default,
+while intentionally omitted options and lane sections stay omitted. Removed
+managed options are dropped, and new template options are added to existing
+sections. Custom sections are retained. A matching version or a newer existing
+version is preserved without changes. If a historical baseline is unavailable,
+the installer leaves the existing file untouched. Increment `config-version`
+when changing the shipped configuration and keep a snapshot in
+`config/history/<old-version>.cfg` for future migrations.
 
 The installer does not define or modify an `[mcu ...]` section. Point each
 reader's `uart_mcu` at the MCU name already used by your printer configuration.

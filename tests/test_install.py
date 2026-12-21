@@ -28,6 +28,12 @@ class InstallerTests(unittest.TestCase):
         (self.repo / "config").mkdir()
         (self.repo / "config/afc_pn532.cfg").write_bytes(
             (ROOT / "config/afc_pn532.cfg").read_bytes())
+        (self.repo / "config/history").mkdir(parents=True)
+        for baseline in (ROOT / "config/history").glob("*.cfg"):
+            (self.repo / "config/history" / baseline.name).write_bytes(baseline.read_bytes())
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts/merge_config.py").write_bytes(
+            (ROOT / "scripts/merge_config.py").read_bytes())
         for script in ("install.sh", "uninstall.sh"):
             (self.repo / script).write_bytes((ROOT / script).read_bytes())
 
@@ -143,15 +149,27 @@ class InstallerTests(unittest.TestCase):
 
     def test_outdated_config_upgrade_creates_backup(self):
         self.afc_config.parent.mkdir(parents=True)
-        self.afc_config.write_text("# AFC-PN532-UART config-version: 0\n# User settings\n")
+        original = (
+            "# User preamble\n"
+            "[afc_pn532]\n"
+            "probe_poll_interval: 0.05\n"
+            "spoolman_lookup: False\n"
+            "custom_reader_option: keep-me\n"
+        )
+        self.afc_config.write_text(original)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Reader configuration update available: 0 -> 1", result.stdout)
-        self.assertIn("Upgrade reader configuration 0 -> 1 and keep a backup?", result.stdout)
-        self.assertIn("# AFC-PN532-UART config-version: 1", self.afc_config.read_text())
+        self.assertIn("Upgrade reader configuration unversioned -> 1 and keep a backup?", result.stdout)
+        merged = self.afc_config.read_text()
+        self.assertIn("# AFC-PN532-UART config-version: 1", merged)
+        self.assertIn("probe_poll_interval: 0.05", merged)
+        self.assertIn("spoolman_lookup: False", merged)
+        self.assertIn("custom_reader_option: keep-me", merged)
+        self.assertNotIn("spoolman_rfid_key:", merged)
+        self.assertNotIn("[afc_pn532 lane1]", merged)
         backups = list(self.afc_config.parent.glob("afc_pn532.cfg.backup.*"))
         self.assertEqual(len(backups), 1)
-        self.assertIn("# User settings", backups[0].read_text())
+        self.assertEqual(backups[0].read_text(), original)
 
     def test_newer_config_is_preserved_without_upgrade_prompt(self):
         self.afc_config.parent.mkdir(parents=True)

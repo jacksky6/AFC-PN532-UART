@@ -39,6 +39,15 @@ The tests use fake Klipper/AFC objects and do not establish hardware timing,
 tag read range, physical return accuracy, or CAN/USB load. Those properties
 must be reported separately from unit-test results.
 
+## Reader configuration migrations
+
+When changing the shipped reader configuration, increment its
+`config-version` comment. Before editing the template, save the previous
+version unchanged as `config/history/<old-version>.cfg`. The installer uses
+that snapshot to distinguish user edits and omissions from template defaults.
+Keep the merge rules covered by `tests/test_config_merge.py`, especially
+preservation of user values, removed options, custom sections, and lane count.
+
 ## Commit practice
 
 Keep commits focused on one implementation layer. Preserve upstream source

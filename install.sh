@@ -108,6 +108,7 @@ PRINTER_CONFIG_DIR=$(readlink -f "$PRINTER_CONFIG_DIR")
 AFC_CONFIG_DIR="$PRINTER_CONFIG_DIR/AFC"
 CONFIG_SOURCE="$ROOT/config/afc_pn532.cfg"
 CONFIG_TARGET="$AFC_CONFIG_DIR/afc_pn532.cfg"
+MERGE_SCRIPT="$ROOT/scripts/merge_config.py"
 echo "Printer config: $PRINTER_CONFIG_DIR"
 [ -f "$CONFIG_SOURCE" ] || fail "Missing configuration template: $CONFIG_SOURCE"
 if [ -e "$AFC_CONFIG_DIR" ] && [ ! -d "$AFC_CONFIG_DIR" ]; then
@@ -133,13 +134,20 @@ if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
         ''|*[!0-9]*)
             CONFIG_ACTION=OfferUpgrade
             config_version_description=unversioned
+            CONFIG_BASELINE="$ROOT/config/history/0.cfg"
             echo "Existing reader configuration has no recognized version marker."
             ;;
         *)
             if [ "$installed_config_version" -lt "$template_config_version" ]; then
-                CONFIG_ACTION=OfferUpgrade
-                config_version_description="$installed_config_version"
-                echo "Reader configuration update available: $installed_config_version -> $template_config_version"
+                CONFIG_BASELINE="$ROOT/config/history/$installed_config_version.cfg"
+                if [ -f "$CONFIG_BASELINE" ]; then
+                    CONFIG_ACTION=OfferUpgrade
+                    config_version_description="$installed_config_version"
+                    echo "Reader configuration update available: $installed_config_version -> $template_config_version"
+                else
+                    CONFIG_ACTION=Keep
+                    echo "No migration baseline for reader config version $installed_config_version; preserving the existing file."
+                fi
             elif [ "$installed_config_version" -gt "$template_config_version" ]; then
                 CONFIG_ACTION=Keep
                 echo "Reader configuration version $installed_config_version is newer than this installer ($template_config_version); preserving it."
@@ -154,6 +162,11 @@ else
     [ -w "$AFC_CONFIG_DIR" ] 2>/dev/null || [ -w "$PRINTER_CONFIG_DIR" ] ||
         fail "Cannot create configuration at $CONFIG_TARGET"
     echo "AFC reader configuration is not installed yet."
+fi
+if [ "$CONFIG_ACTION" = OfferUpgrade ]; then
+    [ -f "$CONFIG_BASELINE" ] || fail "Missing reader config migration baseline: $CONFIG_BASELINE"
+    [ -f "$MERGE_SCRIPT" ] || fail "Missing reader config merge tool: $MERGE_SCRIPT"
+    command -v python3 >/dev/null 2>&1 || fail "python3 is required to merge an existing reader configuration"
 fi
 
 SOURCE="$ROOT/klippy/extras"
@@ -246,7 +259,10 @@ elif [ "$CONFIG_ACTION" = Upgrade ]; then
     done
     cp -p "$CONFIG_TARGET" "$backup"
     tmp_config=$(mktemp "$AFC_CONFIG_DIR/.afc_pn532.cfg.XXXXXX")
-    cp "$CONFIG_SOURCE" "$tmp_config"
+    if ! python3 "$MERGE_SCRIPT" "$CONFIG_TARGET" "$CONFIG_SOURCE" "$CONFIG_BASELINE" "$tmp_config"; then
+        rm -f "$tmp_config"
+        fail "Could not merge the reader configuration; original file and backup were kept."
+    fi
     mv -f "$tmp_config" "$CONFIG_TARGET"
     echo "Backed up previous configuration to $backup"
     echo "Upgraded $CONFIG_TARGET to version $template_config_version"
