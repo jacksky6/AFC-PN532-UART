@@ -102,6 +102,16 @@ If using the optional virtual endstop, process the include before the relevant
 Restart the Klipper service manually when the printer is idle and your
 configuration is ready. The installer never prompts for or performs a restart.
 
+## Terminal display
+
+The interactive installer uses a compact three-step layout with colors and
+status markers. Color is automatically disabled when output is redirected,
+when `TERM=dumb`, or when `NO_COLOR=1` is set.
+
+```sh
+NO_COLOR=1 ./install.sh
+```
+
 ## Uninstall
 
 Run the project uninstaller from its checkout. For a custom Klipper path,
