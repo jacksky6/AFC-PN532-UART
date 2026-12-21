@@ -1,8 +1,9 @@
 # Installation
 
-This add-on installs its Klipper extension files as symlinks. It does not edit
-AFC files or printer configuration, and it does not install or flash MCU
-firmware.
+This add-on installs its Klipper extension files as symlinks and creates the
+default four-lane reader configuration if it does not already exist. It does
+not edit `printer.cfg`, existing AFC files, or an existing reader configuration,
+and it does not install or flash MCU firmware.
 
 ## Prerequisites
 
@@ -43,6 +44,15 @@ prompt. For a custom installation, you can also set `KLIPPER_DIR` directly.
 KLIPPER_DIR=/path/to/klipper ./install.sh
 ```
 
+The reader configuration is created at
+`~/printer_data/config/AFC/afc_pn532.cfg`. If that printer config directory is
+elsewhere, the installer asks for its path. You can also set
+`PRINTER_CONFIG_DIR` directly.
+
+```sh
+PRINTER_CONFIG_DIR=/path/to/printer_data/config ./install.sh
+```
+
 Check the displayed Klipper and AFC paths before answering `y`. The installer
 resolves `klippy/extras/AFC.py` in the selected Klipper installation. A missing
 module or broken link means you need to install or repair AFC there first.
@@ -54,18 +64,24 @@ stops installation before either link changes. Pressing Enter cancels the
 link changes. Any Git update from the first step remains in place, so existing
 links to this checkout will already point to the updated code.
 
-## Enable the extension
+## Reader configuration and includes
 
-Copy `config/afc_pn532.cfg` into the printer configuration directory. Edit the
-MCU name and reader sections, then include it before AFC loads its lane stepper
-sections.
+On first install the script copies `config/afc_pn532.cfg` to
+`AFC/afc_pn532.cfg`. It contains active defaults for four BoxTurtle lanes on
+UART channels 0-3. Edit the MCU name and remove or change reader sections to
+match your setup. The installer keeps this file unchanged on reinstall.
+
+The installer does not define or modify an `[mcu ...]` section. Point each
+reader's `uart_mcu` at the MCU name already used by your printer configuration.
+If `printer.cfg` already includes `AFC/*.cfg`, the new file is loaded
+automatically. Otherwise add an include for it:
 
 ```ini
-[include afc_pn532.cfg]
+[include AFC/afc_pn532.cfg]
 ```
 
-The include must be processed before the relevant `[AFC_stepper ...]` section
-so Klipper can resolve the virtual endstop pin during configuration.
+If using the optional virtual endstop, process the include before the relevant
+`[AFC_stepper ...]` section so Klipper can resolve the pin during configuration.
 
 Restart the Klipper service manually when the printer is idle and your
 configuration is ready. The installer never prompts for or performs a restart.

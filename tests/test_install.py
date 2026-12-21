@@ -25,8 +25,15 @@ class InstallerTests(unittest.TestCase):
         (self.source / "afc_pn532_impl").mkdir(parents=True)
         (self.source / "afc_pn532_impl/__init__.py").touch()
         (self.source / "afc_pn532.py").touch()
+        (self.repo / "config").mkdir()
+        (self.repo / "config/afc_pn532.cfg").write_bytes(
+            (ROOT / "config/afc_pn532.cfg").read_bytes())
         for script in ("install.sh", "uninstall.sh"):
             (self.repo / script).write_bytes((ROOT / script).read_bytes())
+
+        self.printer_config = self.home / "printer_data/config"
+        self.printer_config.mkdir(parents=True)
+        self.afc_config = self.printer_config / "AFC/afc_pn532.cfg"
 
         self.klipper = self.home / "klipper"
         self.extras = self.klipper / "klippy/extras"
@@ -112,11 +119,31 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(str(self.klipper), result.stdout)
         self.assertIn(str(self.afc), result.stdout)
+        self.assertIn(str(self.afc_config), result.stdout)
         self.assertIn("Install AFC-PN532-UART? [y/N]", result.stdout)
         self.assertEqual(result.stdout.count("?"), 1)
         self.assertIn("Restart Klipper manually", result.stdout)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)
+        self.assertTrue(self.afc_config.is_file())
+        config_text = self.afc_config.read_text()
+        for lane, channel in (("lane1", 0), ("lane2", 1), ("lane3", 2), ("lane4", 3)):
+            self.assertIn(f"[afc_pn532 {lane}]", config_text)
+            self.assertIn(f"uart_channel: {channel}", config_text)
+
+    def test_existing_config_is_preserved_on_reinstall(self):
+        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.write_text("# User configuration\ncustom: value\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Existing configuration will be preserved", result.stdout)
+        self.assertEqual(self.afc_config.read_text(), "# User configuration\ncustom: value\n")
+
+    def test_cancel_does_not_create_config(self):
+        result = self.install("n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.afc_config.exists())
+        self.assertFalse(self.afc_config.parent.exists())
 
     def test_missing_klipper_prompts_for_custom_path(self):
         custom = self.home / "other klipper"

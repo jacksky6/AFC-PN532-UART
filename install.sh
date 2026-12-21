@@ -77,6 +77,35 @@ case "$afc_file" in
     *) echo "AFC module: $afc_file" ;;
 esac
 
+PRINTER_CONFIG_DIR=${PRINTER_CONFIG_DIR:-"$HOME/printer_data/config"}
+if [ ! -d "$PRINTER_CONFIG_DIR" ]; then
+    echo "Printer config directory not found at $PRINTER_CONFIG_DIR."
+    printf 'Enter the printer config directory (empty to exit): '
+    IFS= read -r PRINTER_CONFIG_DIR && [ -n "$PRINTER_CONFIG_DIR" ] || exit 1
+    case "$PRINTER_CONFIG_DIR" in
+        "~/"*) PRINTER_CONFIG_DIR="$HOME/${PRINTER_CONFIG_DIR#\~/}" ;;
+    esac
+    [ -d "$PRINTER_CONFIG_DIR" ] || fail "Invalid printer config directory: $PRINTER_CONFIG_DIR"
+fi
+PRINTER_CONFIG_DIR=$(readlink -f "$PRINTER_CONFIG_DIR")
+AFC_CONFIG_DIR="$PRINTER_CONFIG_DIR/AFC"
+CONFIG_SOURCE="$ROOT/config/afc_pn532.cfg"
+CONFIG_TARGET="$AFC_CONFIG_DIR/afc_pn532.cfg"
+echo "Printer config: $PRINTER_CONFIG_DIR"
+[ -f "$CONFIG_SOURCE" ] || fail "Missing configuration template: $CONFIG_SOURCE"
+if [ -d "$CONFIG_TARGET" ] && [ ! -L "$CONFIG_TARGET" ]; then
+    fail "Configuration target is a directory: $CONFIG_TARGET"
+fi
+if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
+    CONFIG_ACTION=Keep
+    echo "Existing configuration will be preserved: $CONFIG_TARGET"
+else
+    CONFIG_ACTION=Create
+    [ -w "$AFC_CONFIG_DIR" ] 2>/dev/null || [ -w "$PRINTER_CONFIG_DIR" ] ||
+        fail "Cannot create configuration at $CONFIG_TARGET"
+    echo "Will create default four-lane configuration: $CONFIG_TARGET"
+fi
+
 SOURCE="$ROOT/klippy/extras"
 [ -f "$SOURCE/afc_pn532.py" ] && [ -f "$SOURCE/afc_pn532_impl/__init__.py" ] ||
     fail "Incomplete AFC-PN532-UART checkout: $SOURCE"
@@ -106,6 +135,17 @@ for name in afc_pn532.py afc_pn532_impl; do
     echo "Linked $TARGET/$name"
 done
 
+if [ "$CONFIG_ACTION" = Create ]; then
+    mkdir -p "$AFC_CONFIG_DIR"
+    if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
+        echo "Configuration appeared during installation; preserving $CONFIG_TARGET"
+    else
+        cp "$CONFIG_SOURCE" "$CONFIG_TARGET"
+        echo "Created $CONFIG_TARGET"
+    fi
+fi
+
 echo "AFC-PN532-UART installed."
-echo "For first-time setup, copy and edit $ROOT/config/afc_pn532.cfg and include it in printer.cfg."
+echo "Edit $CONFIG_TARGET to match your MCU name and lane setup."
+echo "Ensure printer.cfg includes AFC/*.cfg or explicitly includes AFC/afc_pn532.cfg."
 echo "Restart Klipper manually when the printer is idle."
