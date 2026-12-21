@@ -1,9 +1,9 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy" / "extras"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 
-from afc_pn532 import (
+from extras.afc_pn532 import (
     AFCPN532Manager,
     AFCPN532Reader,
     _find_spool_matches,

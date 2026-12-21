@@ -9,11 +9,22 @@ import json
 from urllib.parse import urlencode, urljoin
 from urllib.request import Request
 
-from afc_pn532_impl.pn532_uart import PN532UARTDriver
-from afc_pn532_impl.transport import MCUUARTTransport
-from afc_pn532_impl.log import logger
+from .afc_pn532_impl.pn532_uart import PN532UARTDriver
+from .afc_pn532_impl.transport import MCUUARTTransport
+from .afc_pn532_impl.log import logger
+from .afc_pn532_impl import tag_parser
 
 MAX_SCAN_DISTANCE = 200.0
+
+
+def _mifare_usable(blocks, requested_sectors, allow_partial):
+    """Return whether an authenticated MIFARE read produced usable blocks."""
+    if not blocks or not blocks.get('blocks'):
+        return False
+    failed = blocks.get('auth_failed_sectors') or []
+    if allow_partial:
+        return len(failed) < len(requested_sectors)
+    return not failed
 
 
 class AFCPN532Error(Exception):
@@ -280,7 +291,6 @@ class AFCPN532Reader:
         try:
             raw = self._read_tag_memory(target)
             if raw:
-                from afc_pn532_impl import tag_parser
                 metadata = tag_parser.parse_tag(raw, uid_hex=uid)
                 if tag_parser.is_parse_error(metadata):
                     logger.info('[afc_pn532 %s] UID=%s rich-tag parse failed: %s',
@@ -306,8 +316,6 @@ class AFCPN532Reader:
         if not (sak & 0x08) or len(uid_bytes) < 4:
             return None
 
-        from afc_pn532_impl import tag_parser
-        from afc_pn532_impl.tag_parser import _mifare_usable
         try:
             keys = tag_parser._bambu_derive_keys(uid_bytes)
         except Exception as exc:
