@@ -44,7 +44,7 @@ class InstallerTests(unittest.TestCase):
         (self.afc / "extras/AFC.py").touch()
         (self.extras / "AFC.py").symlink_to(self.afc / "extras/AFC.py")
 
-    def install(self, answer="y\n", *args):
+    def install(self, answer="y\ny\n", *args):
         return subprocess.run(["sh", self.repo / "install.sh", *args], cwd=self.home,
                               env=self.env, input=answer, text=True, capture_output=True,
                               timeout=10)
@@ -120,8 +120,9 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(str(self.klipper), result.stdout)
         self.assertIn(str(self.afc), result.stdout)
         self.assertIn(str(self.afc_config), result.stdout)
-        self.assertIn("Install AFC-PN532-UART? [y/N]", result.stdout)
-        self.assertEqual(result.stdout.count("?"), 1)
+        self.assertIn("Create AFC-PN532-UART extension symlinks? [y/N]", result.stdout)
+        self.assertIn("Copy the default four-lane configuration", result.stdout)
+        self.assertEqual(result.stdout.count("?"), 2)
         self.assertIn("Restart Klipper manually", result.stdout)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)
@@ -133,11 +134,34 @@ class InstallerTests(unittest.TestCase):
 
     def test_existing_config_is_preserved_on_reinstall(self):
         self.afc_config.parent.mkdir(parents=True)
-        self.afc_config.write_text("# User configuration\ncustom: value\n")
+        current = "# AFC-PN532-UART config-version: 1\n# User configuration\ncustom: value\n"
+        self.afc_config.write_text(current)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Existing configuration will be preserved", result.stdout)
-        self.assertEqual(self.afc_config.read_text(), "# User configuration\ncustom: value\n")
+        self.assertIn("Reader configuration is current", result.stdout)
+        self.assertEqual(self.afc_config.read_text(), current)
+
+    def test_outdated_config_upgrade_creates_backup(self):
+        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.write_text("# AFC-PN532-UART config-version: 0\n# User settings\n")
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Reader configuration update available: 0 -> 1", result.stdout)
+        self.assertIn("Upgrade reader configuration 0 -> 1 and keep a backup?", result.stdout)
+        self.assertIn("# AFC-PN532-UART config-version: 1", self.afc_config.read_text())
+        backups = list(self.afc_config.parent.glob("afc_pn532.cfg.backup.*"))
+        self.assertEqual(len(backups), 1)
+        self.assertIn("# User settings", backups[0].read_text())
+
+    def test_newer_config_is_preserved_without_upgrade_prompt(self):
+        self.afc_config.parent.mkdir(parents=True)
+        newer = "# AFC-PN532-UART config-version: 2\n# Keep newer settings\n"
+        self.afc_config.write_text(newer)
+        result = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("is newer than this installer", result.stdout)
+        self.assertNotIn("Upgrade reader configuration", result.stdout)
+        self.assertEqual(self.afc_config.read_text(), newer)
 
     def test_cancel_does_not_create_config(self):
         result = self.install("n\n")
@@ -148,7 +172,7 @@ class InstallerTests(unittest.TestCase):
     def test_missing_klipper_prompts_for_custom_path(self):
         custom = self.home / "other klipper"
         self.klipper.rename(custom)
-        result = self.install(f"{custom}\ny\n")
+        result = self.install(f"{custom}\ny\ny\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((custom / "klippy/extras/afc_pn532.py").is_symlink())
 
@@ -176,7 +200,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual((self.extras / name).readlink(), old / name)
         result = self.install("Y\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Reinstall AFC-PN532-UART?", result.stdout)
+        self.assertIn("Replace the old AFC-PN532-UART extension symlinks?", result.stdout)
         self.assertEqual(self.install().returncode, 0)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)

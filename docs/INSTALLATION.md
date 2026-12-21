@@ -53,23 +53,31 @@ elsewhere, the installer asks for its path. You can also set
 PRINTER_CONFIG_DIR=/path/to/printer_data/config ./install.sh
 ```
 
-Check the displayed Klipper and AFC paths before answering `y`. The installer
-resolves `klippy/extras/AFC.py` in the selected Klipper installation. A missing
-module or broken link means you need to install or repair AFC there first.
+The installer resolves `klippy/extras/AFC.py` in the selected Klipper
+installation, checks the AFC source directory when it can be identified, and
+reports the AFC version before offering to install. A missing module, broken
+link, or incomplete AFC source directory stops installation.
 
-Run the same command to reinstall. After confirmation the installer recreates
-both `afc_pn532.py` and `afc_pn532_impl` symlinks, including broken links and
-links to an older checkout. A regular file or directory at either destination
-stops installation before either link changes. Pressing Enter cancels the
-link changes. Any Git update from the first step remains in place, so existing
-links to this checkout will already point to the updated code.
+The installer asks separately before creating or replacing extension symlinks
+and before creating or upgrading the reader configuration. For an upgrade, it
+removes old add-on symlinks before creating links to the current checkout. A
+regular file or directory at either Klipper extension destination stops the
+installation before any link is changed. Pressing Enter declines the relevant
+action. Any Git update from the first step remains in place.
 
 ## Reader configuration and includes
 
-On first install the script copies `config/afc_pn532.cfg` to
+On first install the script offers to copy `config/afc_pn532.cfg` to
 `AFC/afc_pn532.cfg`. It contains active defaults for four BoxTurtle lanes on
 UART channels 0-3. Edit the MCU name and remove or change reader sections to
-match your setup. The installer keeps this file unchanged on reinstall.
+match your setup.
+
+The template and generated configuration carry a numeric configuration
+version. An older or unversioned existing file prompts before upgrade. If you
+accept, the installer saves a timestamped backup and replaces the file with
+the current four-lane template. A matching version or a newer existing version
+is preserved without changes. Increment `config-version` when changing the
+shipped configuration schema or defaults.
 
 The installer does not define or modify an `[mcu ...]` section. Point each
 reader's `uart_mcu` at the MCU name already used by your printer configuration.

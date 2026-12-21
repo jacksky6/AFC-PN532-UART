@@ -72,9 +72,26 @@ echo "Klipper: $KLIPPER_DIR"
     fail "Missing or broken $TARGET/AFC.py. Install AFC for this Klipper first."
 afc_file=$(readlink -f "$TARGET/AFC.py")
 case "$afc_file" in
-    "$TARGET/AFC.py") echo "AFC module: $afc_file" ;;
-    */extras/AFC.py) echo "AFC: ${afc_file%/extras/AFC.py}" ;;
-    *) echo "AFC module: $afc_file" ;;
+    */extras/AFC.py)
+        AFC_DIR=${afc_file%/extras/AFC.py}
+        [ -d "$AFC_DIR" ] && [ -f "$AFC_DIR/extras/AFC.py" ] ||
+            fail "AFC source directory is missing or incomplete: $AFC_DIR"
+        afc_version=$(sed -n 's/^AFC_VERSION="\([^"]*\)".*/\1/p' "$afc_file" | head -n 1)
+        afc_revision=
+        if command -v git >/dev/null 2>&1 && git -C "$AFC_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+            afc_revision=$(git -C "$AFC_DIR" rev-parse --short HEAD 2>/dev/null || true)
+        fi
+        echo "AFC directory: $AFC_DIR"
+        if [ -n "$afc_version" ]; then
+            echo "AFC version: $afc_version${afc_revision:+ ($afc_revision)}"
+        else
+            echo "AFC version: unknown (version constant not found)"
+        fi
+        ;;
+    *)
+        echo "AFC module: $afc_file"
+        echo "AFC source directory and version could not be identified from this module path."
+        ;;
 esac
 
 PRINTER_CONFIG_DIR=${PRINTER_CONFIG_DIR:-"$HOME/printer_data/config"}
@@ -93,47 +110,128 @@ CONFIG_SOURCE="$ROOT/config/afc_pn532.cfg"
 CONFIG_TARGET="$AFC_CONFIG_DIR/afc_pn532.cfg"
 echo "Printer config: $PRINTER_CONFIG_DIR"
 [ -f "$CONFIG_SOURCE" ] || fail "Missing configuration template: $CONFIG_SOURCE"
-if [ -d "$CONFIG_TARGET" ] && [ ! -L "$CONFIG_TARGET" ]; then
+if [ -e "$AFC_CONFIG_DIR" ] && [ ! -d "$AFC_CONFIG_DIR" ]; then
+    fail "AFC config path is not a directory: $AFC_CONFIG_DIR"
+fi
+read_config_version() {
+    sed -n 's/^# AFC-PN532-UART config-version: *//p' "$1" | tr -d '\r' | head -n 1
+}
+template_config_version=$(read_config_version "$CONFIG_SOURCE")
+case "$template_config_version" in
+    ''|*[!0-9]*) fail "Invalid config-version in $CONFIG_SOURCE" ;;
+esac
+if [ -d "$CONFIG_TARGET" ]; then
     fail "Configuration target is a directory: $CONFIG_TARGET"
 fi
+if [ -L "$CONFIG_TARGET" ] && [ ! -e "$CONFIG_TARGET" ]; then
+    fail "Configuration target is a broken symlink: $CONFIG_TARGET"
+fi
 if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
-    CONFIG_ACTION=Keep
-    echo "Existing configuration will be preserved: $CONFIG_TARGET"
+    [ -w "$AFC_CONFIG_DIR" ] || fail "Cannot update configuration in $AFC_CONFIG_DIR"
+    installed_config_version=$(read_config_version "$CONFIG_TARGET")
+    case "$installed_config_version" in
+        ''|*[!0-9]*)
+            CONFIG_ACTION=OfferUpgrade
+            config_version_description=unversioned
+            echo "Existing reader configuration has no recognized version marker."
+            ;;
+        *)
+            if [ "$installed_config_version" -lt "$template_config_version" ]; then
+                CONFIG_ACTION=OfferUpgrade
+                config_version_description="$installed_config_version"
+                echo "Reader configuration update available: $installed_config_version -> $template_config_version"
+            elif [ "$installed_config_version" -gt "$template_config_version" ]; then
+                CONFIG_ACTION=Keep
+                echo "Reader configuration version $installed_config_version is newer than this installer ($template_config_version); preserving it."
+            else
+                CONFIG_ACTION=Keep
+                echo "Reader configuration is current (version $template_config_version); preserving it."
+            fi
+            ;;
+    esac
 else
-    CONFIG_ACTION=Create
+    CONFIG_ACTION=OfferCreate
     [ -w "$AFC_CONFIG_DIR" ] 2>/dev/null || [ -w "$PRINTER_CONFIG_DIR" ] ||
         fail "Cannot create configuration at $CONFIG_TARGET"
-    echo "Will create default four-lane configuration: $CONFIG_TARGET"
+    echo "AFC reader configuration is not installed yet."
 fi
 
 SOURCE="$ROOT/klippy/extras"
 [ -f "$SOURCE/afc_pn532.py" ] && [ -f "$SOURCE/afc_pn532_impl/__init__.py" ] ||
     fail "Incomplete AFC-PN532-UART checkout: $SOURCE"
 [ -w "$TARGET" ] || fail "Cannot write to $TARGET"
-action=Install
+has_link=0
+needs_replace=0
+has_missing=0
 for name in afc_pn532.py afc_pn532_impl; do
     dst="$TARGET/$name"
     if [ -L "$dst" ]; then
-        action=Reinstall
-        echo "Will replace link: $dst -> $(readlink "$dst")"
+        has_link=1
+        old_target=$(readlink -f "$dst" 2>/dev/null || readlink "$dst")
+        if [ "$old_target" != "$SOURCE/$name" ]; then
+            needs_replace=1
+            echo "Existing link will be upgraded: $dst -> $old_target"
+        fi
     elif [ -e "$dst" ]; then
         fail "Refusing to overwrite a file or directory: $dst"
+    else
+        has_missing=1
     fi
 done
+if [ "$needs_replace" -eq 1 ] || { [ "$has_link" -eq 1 ] && [ "$has_missing" -eq 1 ]; }; then
+    LINK_ACTION=Replace
+elif [ "$has_link" -eq 1 ]; then
+    LINK_ACTION=Current
+else
+    LINK_ACTION=Create
+fi
 
 echo "AFC-PN532-UART: $ROOT"
-printf '%s AFC-PN532-UART? [y/N] ' "$action"
-IFS= read -r answer || answer=
-case "$answer" in
-    [yY]|[yY][eE][sS]) ;;
-    *) echo "Installation cancelled."; exit 0 ;;
+case "$LINK_ACTION" in
+    Create) printf 'Create AFC-PN532-UART extension symlinks? [y/N] ' ;;
+    Replace) printf 'Replace the old AFC-PN532-UART extension symlinks? [y/N] ' ;;
+    Current) ;;
+esac
+if [ "$LINK_ACTION" != Current ]; then
+    IFS= read -r answer || answer=
+    case "$answer" in
+        [yY]|[yY][eE][sS]) ;;
+        *) LINK_ACTION=Skip; echo "Extension symlinks will not be changed." ;;
+    esac
+fi
+
+case "$CONFIG_ACTION" in
+    OfferCreate)
+        printf 'Copy the default four-lane configuration to %s? [y/N] ' "$CONFIG_TARGET"
+        IFS= read -r answer || answer=
+        case "$answer" in
+            [yY]|[yY][eE][sS]) CONFIG_ACTION=Create ;;
+            *) CONFIG_ACTION=Keep; echo "Reader configuration will not be created." ;;
+        esac
+        ;;
+    OfferUpgrade)
+        printf 'Upgrade reader configuration %s -> %s and keep a backup? [y/N] ' \
+            "$config_version_description" "$template_config_version"
+        IFS= read -r answer || answer=
+        case "$answer" in
+            [yY]|[yY][eE][sS]) CONFIG_ACTION=Upgrade ;;
+            *) CONFIG_ACTION=Keep; echo "Existing reader configuration will be preserved." ;;
+        esac
+        ;;
 esac
 
-for name in afc_pn532.py afc_pn532_impl; do
-    # Treat the package link as a path even when it points to a directory.
-    ln -sfT "$SOURCE/$name" "$TARGET/$name"
-    echo "Linked $TARGET/$name"
-done
+if [ "$LINK_ACTION" = Create ] || [ "$LINK_ACTION" = Replace ]; then
+    for name in afc_pn532.py afc_pn532_impl; do
+        dst="$TARGET/$name"
+        if [ -L "$dst" ]; then
+            rm -f "$dst"
+        fi
+        ln -s "$SOURCE/$name" "$dst"
+        echo "Linked $dst"
+    done
+elif [ "$LINK_ACTION" = Current ]; then
+    echo "Extension symlinks already point to this checkout."
+fi
 
 if [ "$CONFIG_ACTION" = Create ]; then
     mkdir -p "$AFC_CONFIG_DIR"
@@ -143,9 +241,24 @@ if [ "$CONFIG_ACTION" = Create ]; then
         cp "$CONFIG_SOURCE" "$CONFIG_TARGET"
         echo "Created $CONFIG_TARGET"
     fi
+elif [ "$CONFIG_ACTION" = Upgrade ]; then
+    backup="$CONFIG_TARGET.backup.$(date +%Y%m%d-%H%M%S)"
+    suffix=1
+    while [ -e "$backup" ] || [ -L "$backup" ]; do
+        backup="$CONFIG_TARGET.backup.$(date +%Y%m%d-%H%M%S)-$suffix"
+        suffix=$((suffix + 1))
+    done
+    cp -p "$CONFIG_TARGET" "$backup"
+    tmp_config=$(mktemp "$AFC_CONFIG_DIR/.afc_pn532.cfg.XXXXXX")
+    cp "$CONFIG_SOURCE" "$tmp_config"
+    mv -f "$tmp_config" "$CONFIG_TARGET"
+    echo "Backed up previous configuration to $backup"
+    echo "Upgraded $CONFIG_TARGET to version $template_config_version"
 fi
 
 echo "AFC-PN532-UART installed."
-echo "Edit $CONFIG_TARGET to match your MCU name and lane setup."
+if [ -f "$CONFIG_TARGET" ]; then
+    echo "Edit $CONFIG_TARGET to match your MCU name and lane setup."
+fi
 echo "Ensure printer.cfg includes AFC/*.cfg or explicitly includes AFC/afc_pn532.cfg."
 echo "Restart Klipper manually when the printer is idle."
