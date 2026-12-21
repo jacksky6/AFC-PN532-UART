@@ -104,8 +104,8 @@ configuration is ready. The installer never prompts for or performs a restart.
 
 ## Terminal display
 
-The interactive installer uses a compact three-step layout with colors and
-status markers. Color is automatically disabled when output is redirected,
+The interactive installer uses a compact layout with colors and status markers.
+Color is automatically disabled when output is redirected,
 when `TERM=dumb`, or when `NO_COLOR=1` is set.
 
 ```sh

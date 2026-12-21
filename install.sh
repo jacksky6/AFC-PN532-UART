@@ -31,7 +31,11 @@ print_banner() {
 }
 
 section() {
-    printf '\n%s%s[%s]%s %s\n' "$C_BOLD" "$C_BLUE" "$1" "$C_RESET" "$2"
+    if [ "$#" -gt 1 ]; then
+        printf '\n%s%s[%s]%s %s\n' "$C_BOLD" "$C_BLUE" "$1" "$C_RESET" "$2"
+    else
+        printf '\n%s%s%s%s\n' "$C_BOLD" "$C_BLUE" "$1" "$C_RESET"
+    fi
 }
 
 info() {
@@ -100,7 +104,7 @@ case "$*" in
 esac
 
 print_banner
-section "1/3" "Checking the installation environment"
+section "Environment"
 
 is_klipper() {
     [ -f "$1/klippy/klippy.py" ] && [ -d "$1/klippy/extras" ]
@@ -250,11 +254,10 @@ else
     LINK_ACTION=Create
 fi
 
-section "2/3" "Reviewing the AFC-PN532-UART setup"
-info "Source: $ROOT"
+section "Install"
 INSTALL_ALLOWED=1
 if [ "$LINK_ACTION" != Current ] || [ "$CONFIG_ACTION" = OfferCreate ]; then
-    prompt 'Proceed with AFC-PN532-UART setup (extension links and any missing reader config)? [y/N]'
+    prompt 'Install AFC-PN532-UART now? [y/N]'
     IFS= read -r answer || answer=
     case "$answer" in
         [yY]|[yY][eE][sS])
@@ -267,6 +270,7 @@ if [ "$LINK_ACTION" != Current ] || [ "$CONFIG_ACTION" = OfferCreate ]; then
             CONFIG_ACTION=Keep
             INSTALL_ALLOWED=0
             warning "AFC-PN532-UART setup was cancelled."
+            exit 0
             ;;
     esac
 fi
@@ -280,7 +284,7 @@ if [ "$INSTALL_ALLOWED" -eq 1 ] && [ "$CONFIG_ACTION" = OfferUpgrade ]; then
     esac
 fi
 
-section "3/3" "Applying the selected setup"
+section "Applying changes"
 if [ "$LINK_ACTION" = Create ] || [ "$LINK_ACTION" = Replace ]; then
     for name in afc_pn532.py afc_pn532_impl; do
         dst="$TARGET/$name"
