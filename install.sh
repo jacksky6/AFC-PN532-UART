@@ -254,18 +254,21 @@ else
     LINK_ACTION=Create
 fi
 
-section "Install"
 INSTALL_ALLOWED=1
 if [ "$LINK_ACTION" = Replace ]; then
     INSTALL_MODE=Upgrade
+    section "Upgrade"
     prompt 'Upgrade AFC-PN532-UART now? [y/N]'
 elif [ "$LINK_ACTION" = Create ] || [ "$CONFIG_ACTION" = OfferCreate ]; then
     INSTALL_MODE=Install
+    section "Install"
     prompt 'Install AFC-PN532-UART now? [y/N]'
 elif [ "$CONFIG_ACTION" = OfferUpgrade ]; then
     INSTALL_MODE=Upgrade
+    section "Upgrade"
 else
     INSTALL_MODE=Current
+    section "Status"
 fi
 if [ "$INSTALL_MODE" = Install ] || [ "$INSTALL_MODE" = Upgrade ] && [ "$LINK_ACTION" != Current ]; then
     IFS= read -r answer || answer=

@@ -155,6 +155,8 @@ class InstallerTests(unittest.TestCase):
         result = self.install("")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("Install AFC-PN532-UART now?", result.stdout)
+        self.assertIn("Status", result.stdout)
+        self.assertNotIn("\nInstall\n", result.stdout)
         self.assertNotIn("Applying changes", result.stdout)
         self.assertIn("already up to date", result.stdout)
         self.assertNotIn("Restart Klipper manually", result.stdout)
