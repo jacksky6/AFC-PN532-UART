@@ -139,6 +139,20 @@ class InstallerTests(unittest.TestCase):
             self.assertIn(f"[afc_pn532 {lane}]", config_text)
             self.assertIn(f"uart_channel: {channel}", config_text)
 
+    def test_missing_config_with_current_links_requires_confirmation(self):
+        for name in ("afc_pn532.py", "afc_pn532_impl"):
+            (self.extras / name).symlink_to(self.source / name)
+
+        result = self.install("n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Install AFC-PN532-UART now? [y/N]", result.stdout)
+        self.assertIn("setup was cancelled", result.stdout)
+        self.assertFalse(self.afc_config.exists())
+
+        result = self.install("y\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.afc_config.is_file())
+
     def test_existing_config_is_preserved_on_reinstall(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
         current = "# AFC-PN532-UART config-version: 2\n# User configuration\ncustom: value\n"

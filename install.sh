@@ -266,7 +266,9 @@ else
     INSTALL_MODE=Current
     section "Status"
 fi
-if [ "$INSTALL_MODE" = Install ] || [ "$INSTALL_MODE" = Upgrade ] && [ "$LINK_ACTION" != Current ]; then
+if [ "$INSTALL_MODE" = Install ] || {
+    [ "$INSTALL_MODE" = Upgrade ] && [ "$LINK_ACTION" != Current ]
+}; then
     IFS= read -r answer || answer=
     case "$answer" in
         [yY]|[yY][eE][sS])
