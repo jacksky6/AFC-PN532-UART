@@ -58,14 +58,16 @@ installation, checks the AFC source directory when it can be identified, and
 reports the AFC version before offering to install. A missing module, broken
 link, or incomplete AFC source directory stops installation.
 
-One setup confirmation creates or replaces extension symlinks and copies the
-default reader configuration when it is missing. Existing configuration is
-left alone unless an older or unversioned version is detected, in which case
-the installer asks separately before upgrading it. For a link upgrade, old
-add-on symlinks are removed before links to the current checkout are created.
-A regular file or directory at either Klipper extension destination stops the
-installation before any link is changed. Pressing Enter declines setup or a
-configuration upgrade. Any Git update from the first step remains in place.
+The first installation asks `Install AFC-PN532-UART now? [y/N]`. It creates or
+replaces extension symlinks and copies the default reader configuration when it
+is missing. When existing symlinks point to an older checkout, the installer
+asks `Upgrade AFC-PN532-UART now? [y/N]` and removes the old add-on symlinks
+before creating links to the current checkout. A regular file or directory at
+either Klipper extension destination stops the installation before any link is
+changed. Pressing Enter declines setup or a configuration upgrade. If the
+extension and configuration are already current, the installer reports that
+state without repeating setup instructions. Any Git update from the first step
+remains in place.
 
 ## Reader configuration and includes
 

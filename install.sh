@@ -256,8 +256,18 @@ fi
 
 section "Install"
 INSTALL_ALLOWED=1
-if [ "$LINK_ACTION" != Current ] || [ "$CONFIG_ACTION" = OfferCreate ]; then
+if [ "$LINK_ACTION" = Replace ]; then
+    INSTALL_MODE=Upgrade
+    prompt 'Upgrade AFC-PN532-UART now? [y/N]'
+elif [ "$LINK_ACTION" = Create ] || [ "$CONFIG_ACTION" = OfferCreate ]; then
+    INSTALL_MODE=Install
     prompt 'Install AFC-PN532-UART now? [y/N]'
+elif [ "$CONFIG_ACTION" = OfferUpgrade ]; then
+    INSTALL_MODE=Upgrade
+else
+    INSTALL_MODE=Current
+fi
+if [ "$INSTALL_MODE" = Install ] || [ "$INSTALL_MODE" = Upgrade ] && [ "$LINK_ACTION" != Current ]; then
     IFS= read -r answer || answer=
     case "$answer" in
         [yY]|[yY][eE][sS])
@@ -284,8 +294,10 @@ if [ "$INSTALL_ALLOWED" -eq 1 ] && [ "$CONFIG_ACTION" = OfferUpgrade ]; then
     esac
 fi
 
+if [ "$INSTALL_MODE" != Current ]; then
 section "Applying changes"
-if [ "$LINK_ACTION" = Create ] || [ "$LINK_ACTION" = Replace ]; then
+fi
+if [ "$INSTALL_MODE" != Current ] && { [ "$LINK_ACTION" = Create ] || [ "$LINK_ACTION" = Replace ]; }; then
     for name in afc_pn532.py afc_pn532_impl; do
         dst="$TARGET/$name"
         if [ -L "$dst" ]; then
@@ -294,8 +306,6 @@ if [ "$LINK_ACTION" = Create ] || [ "$LINK_ACTION" = Replace ]; then
         ln -s "$SOURCE/$name" "$dst"
         success "Linked $dst"
     done
-elif [ "$LINK_ACTION" = Current ]; then
-    success "Extension symlinks already point to this checkout."
 fi
 
 if [ "$CONFIG_ACTION" = Create ]; then
@@ -324,9 +334,15 @@ elif [ "$CONFIG_ACTION" = Upgrade ]; then
     success "Upgraded $CONFIG_TARGET to version $template_config_version"
 fi
 
-success "AFC-PN532-UART installed."
-if [ -f "$CONFIG_TARGET" ]; then
-    info "Edit $CONFIG_TARGET to match your MCU name and lane setup."
+if [ "$INSTALL_MODE" = Upgrade ]; then
+    success "AFC-PN532-UART upgraded."
+elif [ "$INSTALL_MODE" = Install ]; then
+    success "AFC-PN532-UART installed."
+    if [ -f "$CONFIG_TARGET" ]; then
+        info "Edit $CONFIG_TARGET to match your MCU name and lane setup."
+    fi
+    info "Ensure printer.cfg includes AFC/*.cfg or explicitly includes AFC/afc_pn532.cfg."
+    info "Restart Klipper manually when the printer is idle."
+else
+    success "AFC-PN532-UART is already up to date."
 fi
-info "Ensure printer.cfg includes AFC/*.cfg or explicitly includes AFC/afc_pn532.cfg."
-info "Restart Klipper manually when the printer is idle."

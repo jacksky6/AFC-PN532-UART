@@ -147,6 +147,18 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Reader configuration is current", result.stdout)
         self.assertEqual(self.afc_config.read_text(), current)
 
+    def test_current_install_is_quiet_and_does_not_repeat_setup_instructions(self):
+        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.write_text("# AFC-PN532-UART config-version: 1\n")
+        for name in ("afc_pn532.py", "afc_pn532_impl"):
+            (self.extras / name).symlink_to(self.source / name)
+        result = self.install("")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Install AFC-PN532-UART now?", result.stdout)
+        self.assertNotIn("Applying changes", result.stdout)
+        self.assertIn("already up to date", result.stdout)
+        self.assertNotIn("Restart Klipper manually", result.stdout)
+
     def test_outdated_config_upgrade_creates_backup(self):
         self.afc_config.parent.mkdir(parents=True)
         original = (
@@ -218,7 +230,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual((self.extras / name).readlink(), old / name)
         result = self.install("Y\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Install AFC-PN532-UART now? [y/N]", result.stdout)
+        self.assertIn("Upgrade AFC-PN532-UART now? [y/N]", result.stdout)
         self.assertEqual(self.install().returncode, 0)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)
