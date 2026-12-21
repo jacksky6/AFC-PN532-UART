@@ -39,7 +39,7 @@ class InstallerTests(unittest.TestCase):
 
         self.printer_config = self.home / "printer_data/config"
         self.printer_config.mkdir(parents=True)
-        self.afc_config = self.printer_config / "AFC/afc_pn532.cfg"
+        self.afc_config = self.printer_config / "afc_pn532.cfg"
 
         self.klipper = self.home / "klipper"
         self.extras = self.klipper / "klippy/extras"
@@ -129,6 +129,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Install AFC-PN532-UART now? [y/N]", result.stdout)
         self.assertNotIn("Copy the default four-lane configuration", result.stdout)
         self.assertEqual(result.stdout.count("?"), 1)
+        self.assertIn("[include afc_pn532.cfg]", result.stdout)
         self.assertIn("Restart Klipper manually", result.stdout)
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             self.assertEqual((self.extras / name).readlink(), self.source / name)
@@ -139,7 +140,7 @@ class InstallerTests(unittest.TestCase):
             self.assertIn(f"uart_channel: {channel}", config_text)
 
     def test_existing_config_is_preserved_on_reinstall(self):
-        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.parent.mkdir(parents=True, exist_ok=True)
         current = "# AFC-PN532-UART config-version: 2\n# User configuration\ncustom: value\n"
         self.afc_config.write_text(current)
         result = self.install()
@@ -148,7 +149,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.afc_config.read_text(), current)
 
     def test_current_install_is_quiet_and_does_not_repeat_setup_instructions(self):
-        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.parent.mkdir(parents=True, exist_ok=True)
         self.afc_config.write_text("# AFC-PN532-UART config-version: 2\n")
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             (self.extras / name).symlink_to(self.source / name)
@@ -162,7 +163,7 @@ class InstallerTests(unittest.TestCase):
         self.assertNotIn("Restart Klipper manually", result.stdout)
 
     def test_outdated_config_upgrade_creates_backup(self):
-        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.parent.mkdir(parents=True, exist_ok=True)
         original = (
             "# User preamble\n"
             "[afc_pn532]\n"
@@ -186,7 +187,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(backups[0].read_text(), original)
 
     def test_newer_config_is_preserved_without_upgrade_prompt(self):
-        self.afc_config.parent.mkdir(parents=True)
+        self.afc_config.parent.mkdir(parents=True, exist_ok=True)
         newer = "# AFC-PN532-UART config-version: 3\n# Keep newer settings\n"
         self.afc_config.write_text(newer)
         result = self.install()
@@ -199,7 +200,6 @@ class InstallerTests(unittest.TestCase):
         result = self.install("n\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.afc_config.exists())
-        self.assertFalse(self.afc_config.parent.exists())
 
     def test_missing_klipper_prompts_for_custom_path(self):
         custom = self.home / "other klipper"

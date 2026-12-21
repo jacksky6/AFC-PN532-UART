@@ -160,15 +160,11 @@ if [ ! -d "$PRINTER_CONFIG_DIR" ]; then
     [ -d "$PRINTER_CONFIG_DIR" ] || fail "Invalid printer config directory: $PRINTER_CONFIG_DIR"
 fi
 PRINTER_CONFIG_DIR=$(readlink -f "$PRINTER_CONFIG_DIR")
-AFC_CONFIG_DIR="$PRINTER_CONFIG_DIR/AFC"
 CONFIG_SOURCE="$ROOT/config/afc_pn532.cfg"
-CONFIG_TARGET="$AFC_CONFIG_DIR/afc_pn532.cfg"
+CONFIG_TARGET="$PRINTER_CONFIG_DIR/afc_pn532.cfg"
 MERGE_SCRIPT="$ROOT/scripts/merge_config.py"
 info "Printer config: $PRINTER_CONFIG_DIR"
 [ -f "$CONFIG_SOURCE" ] || fail "Missing configuration template: $CONFIG_SOURCE"
-if [ -e "$AFC_CONFIG_DIR" ] && [ ! -d "$AFC_CONFIG_DIR" ]; then
-    fail "AFC config path is not a directory: $AFC_CONFIG_DIR"
-fi
 read_config_version() {
     sed -n 's/^# AFC-PN532-UART config-version: *//p' "$1" | tr -d '\r' | head -n 1
 }
@@ -183,7 +179,7 @@ if [ -L "$CONFIG_TARGET" ] && [ ! -e "$CONFIG_TARGET" ]; then
     fail "Configuration target is a broken symlink: $CONFIG_TARGET"
 fi
 if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
-    [ -w "$AFC_CONFIG_DIR" ] || fail "Cannot update configuration in $AFC_CONFIG_DIR"
+    [ -w "$PRINTER_CONFIG_DIR" ] || fail "Cannot update configuration in $PRINTER_CONFIG_DIR"
     installed_config_version=$(read_config_version "$CONFIG_TARGET")
     case "$installed_config_version" in
         ''|*[!0-9]*)
@@ -214,7 +210,7 @@ if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
     esac
 else
     CONFIG_ACTION=OfferCreate
-    [ -w "$AFC_CONFIG_DIR" ] 2>/dev/null || [ -w "$PRINTER_CONFIG_DIR" ] ||
+    [ -w "$PRINTER_CONFIG_DIR" ] ||
         fail "Cannot create configuration at $CONFIG_TARGET"
     warning "AFC reader configuration is not installed yet."
 fi
@@ -312,7 +308,7 @@ if [ "$INSTALL_MODE" != Current ] && { [ "$LINK_ACTION" = Create ] || [ "$LINK_A
 fi
 
 if [ "$CONFIG_ACTION" = Create ]; then
-    mkdir -p "$AFC_CONFIG_DIR"
+    mkdir -p "$PRINTER_CONFIG_DIR"
     if [ -e "$CONFIG_TARGET" ] || [ -L "$CONFIG_TARGET" ]; then
         warning "Configuration appeared during installation; preserving $CONFIG_TARGET"
     else
@@ -327,7 +323,7 @@ elif [ "$CONFIG_ACTION" = Upgrade ]; then
         suffix=$((suffix + 1))
     done
     cp -p "$CONFIG_TARGET" "$backup"
-    tmp_config=$(mktemp "$AFC_CONFIG_DIR/.afc_pn532.cfg.XXXXXX")
+    tmp_config=$(mktemp "$PRINTER_CONFIG_DIR/.afc_pn532.cfg.XXXXXX")
     if ! python3 "$MERGE_SCRIPT" "$CONFIG_TARGET" "$CONFIG_SOURCE" "$CONFIG_BASELINE" "$tmp_config"; then
         rm -f "$tmp_config"
         fail "Could not merge the reader configuration; original file and backup were kept."
@@ -344,7 +340,7 @@ elif [ "$INSTALL_MODE" = Install ]; then
     if [ -f "$CONFIG_TARGET" ]; then
         info "Edit $CONFIG_TARGET to match your MCU name and lane setup."
     fi
-    info "Ensure printer.cfg includes AFC/*.cfg or explicitly includes AFC/afc_pn532.cfg."
+    info "Add '[include afc_pn532.cfg]' to printer.cfg if it is not already included."
     info "Restart Klipper manually when the printer is idle."
 else
     success "AFC-PN532-UART is already up to date."

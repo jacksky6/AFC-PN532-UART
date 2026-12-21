@@ -45,7 +45,7 @@ KLIPPER_DIR=/path/to/klipper ./install.sh
 ```
 
 The reader configuration is created at
-`~/printer_data/config/AFC/afc_pn532.cfg`. If that printer config directory is
+`~/printer_data/config/afc_pn532.cfg`. If that printer config directory is
 elsewhere, the installer asks for its path. You can also set
 `PRINTER_CONFIG_DIR` directly.
 
@@ -72,9 +72,9 @@ remains in place.
 ## Reader configuration and includes
 
 On first install the script copies `config/afc_pn532.cfg` to
-`AFC/afc_pn532.cfg` after you confirm setup. It contains active defaults for
-four BoxTurtle lanes on UART channels 0-3. Edit the MCU name and remove or
-change reader sections to match your setup.
+`afc_pn532.cfg` in the printer config directory after you confirm setup. It
+contains active defaults for four BoxTurtle lanes on UART channels 0-3. Edit
+the MCU name and remove or change reader sections to match your setup.
 
 The template and generated configuration carry a numeric configuration
 version. An older or unversioned existing file prompts before upgrade. If you
@@ -91,11 +91,10 @@ when changing the shipped configuration and keep a snapshot in
 
 The installer does not define or modify an `[mcu ...]` section. Point each
 reader's `uart_mcu` at the MCU name already used by your printer configuration.
-If `printer.cfg` already includes `AFC/*.cfg`, the new file is loaded
-automatically. Otherwise add an include for it:
+The file is outside the AFC-managed directory. Add an explicit include for it:
 
 ```ini
-[include AFC/afc_pn532.cfg]
+[include afc_pn532.cfg]
 ```
 
 If using the optional virtual endstop, process the include before the relevant
