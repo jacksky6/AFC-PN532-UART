@@ -15,6 +15,7 @@ from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
 MAX_SCAN_DISTANCE = 200.0
+RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 
 
 def _mifare_usable(blocks, requested_sectors, allow_partial):
@@ -25,6 +26,14 @@ def _mifare_usable(blocks, requested_sectors, allow_partial):
     if allow_partial:
         return len(failed) < len(requested_sectors)
     return not failed
+
+
+def _validate_rx_gain(config, value):
+    if value not in RX_GAIN_DB:
+        raise config.error(
+            'rx_gain must be one of: %s dB' %
+            ', '.join(str(gain) for gain in RX_GAIN_DB))
+    return value
 
 
 class AFCPN532Error(Exception):
@@ -203,14 +212,21 @@ class AFCPN532Reader:
         if not self.uart_mcu:
             raise config.error('[%s] uart_mcu is required' % self.name)
         self.uart_channel = config.getint('uart_channel', 0, minval=0, maxval=3)
-        self.rx_gain = config.getint('rx_gain', 23)
-        self.scan_timeout = config.getfloat('scan_timeout', .35, above=0.)
-        self.scan_distance = config.getfloat('scan_distance', 0., minval=0.,
-                                             maxval=MAX_SCAN_DISTANCE)
-        self.scan_speed = config.getfloat('scan_speed', 5., above=0.)
-        self.scan_accel = config.getfloat('scan_accel', 100., above=0.)
-        self.tag_parsing = config.getboolean('tag_parsing', True)
-        self.debug = config.getint('debug', 1, minval=0, maxval=4)
+        self.rx_gain = _validate_rx_gain(
+            config, config.getint('rx_gain', manager.default_rx_gain))
+        self.scan_timeout = config.getfloat(
+            'scan_timeout', manager.default_scan_timeout, above=0.)
+        self.scan_distance = config.getfloat(
+            'scan_distance', manager.default_scan_distance, minval=0.,
+            maxval=MAX_SCAN_DISTANCE)
+        self.scan_speed = config.getfloat(
+            'scan_speed', manager.default_scan_speed, above=0.)
+        self.scan_accel = config.getfloat(
+            'scan_accel', manager.default_scan_accel, above=0.)
+        self.tag_parsing = config.getboolean(
+            'tag_parsing', manager.default_tag_parsing)
+        self.debug = config.getint(
+            'debug', manager.default_debug, minval=0, maxval=4)
         self.transport = MCUUARTTransport(config)
         self.driver = PN532UARTDriver(
             '', self.name, transceive_delay=self.scan_timeout,
@@ -370,6 +386,17 @@ class AFCPN532Manager:
         self.probe_poll_interval = config.getfloat('probe_poll_interval', .02,
                                                    above=0.)
         self.spoolman_rfid_key = config.get('spoolman_rfid_key', 'rfid')
+        self.default_rx_gain = _validate_rx_gain(
+            config, config.getint('rx_gain', 38))
+        self.default_scan_timeout = config.getfloat(
+            'scan_timeout', .35, above=0.)
+        self.default_scan_distance = config.getfloat(
+            'scan_distance', 0., minval=0., maxval=MAX_SCAN_DISTANCE)
+        self.default_scan_speed = config.getfloat('scan_speed', 5., above=0.)
+        self.default_scan_accel = config.getfloat(
+            'scan_accel', 100., above=0.)
+        self.default_tag_parsing = config.getboolean('tag_parsing', True)
+        self.default_debug = config.getint('debug', 1, minval=0, maxval=4)
         self._register_pin_chip()
         self.gcode.register_command('AFC_PN532_INIT', self.cmd_init,
                                     desc='Initialize AFC PN532 UART readers')

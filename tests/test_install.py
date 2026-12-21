@@ -140,7 +140,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_existing_config_is_preserved_on_reinstall(self):
         self.afc_config.parent.mkdir(parents=True)
-        current = "# AFC-PN532-UART config-version: 1\n# User configuration\ncustom: value\n"
+        current = "# AFC-PN532-UART config-version: 2\n# User configuration\ncustom: value\n"
         self.afc_config.write_text(current)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -149,7 +149,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_current_install_is_quiet_and_does_not_repeat_setup_instructions(self):
         self.afc_config.parent.mkdir(parents=True)
-        self.afc_config.write_text("# AFC-PN532-UART config-version: 1\n")
+        self.afc_config.write_text("# AFC-PN532-UART config-version: 2\n")
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             (self.extras / name).symlink_to(self.source / name)
         result = self.install("")
@@ -173,9 +173,9 @@ class InstallerTests(unittest.TestCase):
         self.afc_config.write_text(original)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Upgrade reader configuration unversioned -> 1 and keep a backup?", result.stdout)
+        self.assertIn("Upgrade reader configuration unversioned -> 2 and keep a backup?", result.stdout)
         merged = self.afc_config.read_text()
-        self.assertIn("# AFC-PN532-UART config-version: 1", merged)
+        self.assertIn("# AFC-PN532-UART config-version: 2", merged)
         self.assertIn("probe_poll_interval: 0.05", merged)
         self.assertIn("spoolman_lookup: False", merged)
         self.assertIn("custom_reader_option: keep-me", merged)
@@ -187,7 +187,7 @@ class InstallerTests(unittest.TestCase):
 
     def test_newer_config_is_preserved_without_upgrade_prompt(self):
         self.afc_config.parent.mkdir(parents=True)
-        newer = "# AFC-PN532-UART config-version: 2\n# Keep newer settings\n"
+        newer = "# AFC-PN532-UART config-version: 3\n# Keep newer settings\n"
         self.afc_config.write_text(newer)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)

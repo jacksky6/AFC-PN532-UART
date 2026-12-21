@@ -13,6 +13,10 @@ SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:[#;].*)?$")
 OPTION_RE = re.compile(r"^\s*([^#;\s][^:]*?)\s*:(.*)$")
 VERSION_RE = re.compile(r"^\s*#\s*AFC-PN532-UART config-version:\s*\d+\s*$", re.I)
 LANE_SECTION_RE = re.compile(r"^afc_pn532\s+lane\d+$", re.I)
+MOVED_LANE_OPTIONS = {
+    "rx_gain", "scan_timeout", "tag_parsing", "scan_distance",
+    "scan_speed", "scan_accel", "debug",
+}
 
 
 def read_lines(path: Path) -> List[str]:
@@ -56,7 +60,8 @@ def is_lane_section(name: str) -> bool:
 
 
 def merge_section(
-    existing: List[str], template: List[str], baseline: Optional[List[str]]
+    section_name: str, existing: List[str], template: List[str],
+    baseline: Optional[List[str]]
 ) -> List[str]:
     existing_options = option_map(existing)
     template_options = option_map(template)
@@ -72,7 +77,12 @@ def merge_section(
         previous = baseline_options.get(key)
         current_template = template_options.get(key)
         if previous is not None and current_template is None:
-            # The shipped template deliberately removed this managed option.
+            # These options moved from each lane to the shared section. Keep a
+            # user override, while dropping an unchanged old default so the
+            # new shared default takes effect.
+            if (is_lane_section(section_name) and key in MOVED_LANE_OPTIONS
+                    and match.group(2).strip() != previous[0]):
+                merged.append(line)
             continue
         if previous is not None and current_template is not None:
             current_value = existing_options[key][0]
@@ -139,7 +149,7 @@ def merge_config(existing_path: Path, template_path: Path,
                 continue
             output.extend(template_lines)
         else:
-            output.extend(merge_section(old[1], template_lines,
+            output.extend(merge_section(template_name, old[1], template_lines,
                                         baseline[1] if baseline else None))
         emitted.add(key)
 

@@ -17,10 +17,14 @@ hardware UART channel on that bridge.
 
 ## Reader sections
 
-Use one section for each lane. `rx_gain` accepts `18`, `23`, `33`, `38`, `43`,
-or `48` dB and defaults to `23` dB. Initialization writes both the PN532
-Type-A analog profile and the live receiver register, so a later scan does not
-replace the configured gain with the PN532 power-on default.
+Put shared reader settings in `[afc_pn532]`. They apply to every lane and can
+be overridden in an individual `[afc_pn532 <lane>]` section. Lane sections
+normally only need `uart_mcu` and `uart_channel`.
+
+`rx_gain` accepts `18`, `23`, `33`, `38`, `43`, or `48` dB and defaults to
+`38` dB, the PN532 Type-A receiver default. Initialization writes both the
+PN532 Type-A analog profile and the live receiver register, so a later scan
+does not replace the configured gain with the configured value.
 
 `tag_parsing` defaults to `True`. It enables best-effort reads for supported
 NDEF/NTAG and MIFARE Classic tags, including TigerTag, OpenSpool, OpenTag3D,
@@ -31,9 +35,9 @@ Bambu and Creality formats. `cbor2` is optional for OpenPrintTag CBOR payloads.
 This add-on does not support PrusaTag/SLIX2.
 
 `scan_distance` defaults to `0`, which keeps motion scanning disabled, and is
-limited to 200 mm. `scan_speed` and `scan_accel` apply only to the optional
-motion scan. `scan_timeout` is the PN532 target-detection timeout used by
-stationary reads and motion scans.
+limited to 200 mm. `scan_speed` and
+`scan_accel` apply only to the optional motion scan. `scan_timeout` is the
+PN532 target-detection timeout used by stationary reads and motion scans.
 
 ## Optional virtual endstop
 
