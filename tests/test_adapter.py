@@ -1,4 +1,5 @@
-﻿import re
+﻿import logging
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -128,6 +129,7 @@ def _reader_for_tag(target, tag_parsing=True):
     reader.initialized = True
     reader.scan_timeout = .35
     reader.tag_parsing = tag_parsing
+    reader.debug = 1
     reader.lane = "lane1"
     reader.driver = _FakePN532Driver(target)
     return reader
@@ -156,6 +158,17 @@ def test_reader_can_disable_rich_read_and_keep_uid():
 
     assert reader.read_tag() == ("04851FAF", None)
     assert reader.driver.released == ["afc_uid_read_complete"]
+
+
+def test_reader_logs_deep_read_phase_and_empty_result(caplog):
+    reader = _reader_for_tag(None)
+    caplog.set_level(logging.INFO, logger="klippy")
+
+    assert reader.read_tag() == (None, None)
+    messages = [record.getMessage() for record in caplog.records]
+    assert any("deep tag read started" in message for message in messages)
+    assert any("deep tag read result=no target" in message
+               for message in messages)
 
 
 class _FakeReactor:
@@ -307,6 +320,21 @@ def test_spoolman_uid_miss_falls_back_to_rich_tag_parser():
     manager.reactor.callback(0.)
     reader.read_tag.assert_called_once_with(parse_metadata=True)
     assert manager.gcode.respond_info.call_count >= 0
+
+
+def test_debug_level_one_mirrors_summary_to_console_but_level_two_does_not():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.default_debug = 0
+    manager.gcode = MagicMock()
+    gcmd = MagicMock()
+    reader = SimpleNamespace(lane="lane1", debug=1)
+
+    manager._debug_report(reader, gcmd, "deep tag read started")
+    assert gcmd.respond_info.call_count == 1
+
+    reader.debug = 2
+    manager._debug_report(reader, gcmd, "UART detail")
+    assert gcmd.respond_info.call_count == 1
 
 
 def test_spoolman_auto_create_links_uid_to_new_spool():

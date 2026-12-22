@@ -20,8 +20,10 @@ RFID_HUB_STATUS
 RFID_HUB_READ LANE=lane1
 ```
 
-`RFID_HUB_READ` never moves filament. Use Klipper's log at `debug: 3` or `4`
-for bridge frames, PN532 acknowledgements, and target details. Check the
+`RFID_HUB_READ` never moves filament. With `debug: 1`, the console shows the
+high-level UID, Spoolman lookup, and deep tag-read phases. Use Klipper's log at
+`debug: 3` or `4` for bridge frames, PN532 acknowledgements, and target details.
+Check the
 configured `rx_gain` against the supported values `18, 23, 33, 38, 43, 48`.
 The default is 38 dB, the PN532 Type-A default. Gain has a large effect on
 coupling distance, so test it with the tag and antenna in their final position.
@@ -39,6 +41,9 @@ The lane must have a matching `afc_pn532:<lane>` endstop in its
 capped at 400 mm. It does not use `dist_hub` as a scan limit. Set
 `scan_distance: 0` for stationary reads only. A normal no-tag result returns
 the measured travel to the starting position.
+The default moving scan uses AFC's short homing values, `50 mm/s` and
+`300 mm/s²`. Override `scan_speed` and `scan_accel` only when the lane and
+reader mechanics require it.
 An error during homing or return leaves the lane state uncertain and requires a
 physical position check before another load.
 

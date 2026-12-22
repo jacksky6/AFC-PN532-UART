@@ -53,7 +53,14 @@ add-on performs a stationary read and then a bounded lane scan if needed.
 during that scan. It cannot exceed 400 mm. Zero keeps the stationary check
 only.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
-the automatic scan. `scan_timeout` is the PN532 target-detection timeout.
+the automatic scan and default to AFC's short homing values, 50 mm/s and
+300 mm/s². `scan_timeout` is the PN532 target-detection timeout.
+
+`debug` accepts levels from 0 through 4. Level 1 logs high-level scan and deep
+tag-read phases to `klippy.log` and mirrors those summaries to the Fluidd or
+Mainsail console. Levels 2 through 4 keep diagnostics in `klippy.log`, with
+higher levels adding UART and PN532 protocol details. Level 0 suppresses
+optional diagnostics while errors and warnings remain logged.
 
 ## Virtual endstop mappings
 

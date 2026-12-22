@@ -252,6 +252,12 @@ class AFCPN532Reader:
     def _reactor_sleep(self, seconds):
         self.reactor.pause(self.reactor.monotonic() + seconds)
 
+    def _debug_log(self, level, message, *args):
+        """Write reader diagnostics when the configured debug level allows it."""
+        if getattr(self, 'debug', 0) < level:
+            return
+        logger.info('[afc_pn532 %s] ' + message, self.lane, *args)
+
     def initialize(self):
         self.firmware_version = None
         try:
@@ -308,35 +314,53 @@ class AFCPN532Reader:
         """Read a UID first, then best-effort rich metadata from supported tags."""
         if not self.initialized:
             raise AFCPN532Error('reader is not initialized')
+        if parse_metadata is None:
+            parse_metadata = self.tag_parsing
+        self._debug_log(1, 'deep tag read started parse_metadata=%s',
+                        parse_metadata)
         target = self.driver.read_target(timeout=self.scan_timeout + .1)
         if target is None:
             self.present = False
             self.last_uid = None
+            self._debug_log(1, 'deep tag read result=no target')
             return None, None
         uid = target.get('uid')
         self.present = uid is not None
         self.last_uid = uid
-        if parse_metadata is None:
-            parse_metadata = self.tag_parsing
+        self._debug_log(1, 'deep tag target uid=%s sak=0x%02X',
+                        uid or '-', int(target.get('sak', 0) or 0) & 0xff)
         if not uid or not parse_metadata:
             self.driver._release_current_target(reason='afc_uid_read_complete')
+            self._debug_log(1, 'deep tag read result=uid_only uid=%s',
+                            uid or '-')
             return uid, None
         metadata = None
         try:
+            self._debug_log(1, 'deep tag memory read started uid=%s', uid)
             raw = self._read_tag_memory(target)
             if raw:
+                self._debug_log(1, 'deep tag memory read result=%d bytes',
+                                len(raw))
                 metadata = tag_parser.parse_tag(raw, uid_hex=uid)
                 if tag_parser.is_parse_error(metadata):
-                    logger.info('[afc_pn532 %s] UID=%s rich-tag parse failed: %s',
-                                self.lane, uid, metadata.get('error'))
+                    self._debug_log(
+                        1, 'deep tag read result=parse_error uid=%s error=%s',
+                        uid, metadata.get('error') or 'unknown')
                     metadata = None
                 elif metadata:
-                    logger.info('[afc_pn532 %s] UID=%s format=%s material=%s',
-                                self.lane, uid, metadata.get('tag_format'),
-                                metadata.get('material'))
+                    self._debug_log(
+                        1, 'deep tag read result=metadata uid=%s format=%s material=%s',
+                        uid, metadata.get('tag_format') or '-',
+                        metadata.get('material') or '-')
+                else:
+                    self._debug_log(1, 'deep tag read result=unparsed uid=%s', uid)
+            else:
+                self._debug_log(1, 'deep tag memory read result=empty uid=%s', uid)
         except Exception as exc:
             logger.warning('[afc_pn532 %s] UID=%s rich-tag read failed: %s',
                            self.lane, uid, exc)
+            self._debug_log(1, 'deep tag read result=error uid=%s error=%s',
+                            uid, exc)
         finally:
             self.driver._release_current_target(reason='afc_rich_read_complete')
         return uid, metadata
@@ -416,9 +440,9 @@ class AFCPN532Manager:
         self.default_scan_distance = config.getfloat(
             'scan_distance', MAX_SCAN_DISTANCE, minval=0.,
             maxval=MAX_SCAN_DISTANCE)
-        self.default_scan_speed = config.getfloat('scan_speed', 5., above=0.)
+        self.default_scan_speed = config.getfloat('scan_speed', 50., above=0.)
         self.default_scan_accel = config.getfloat(
-            'scan_accel', 100., above=0.)
+            'scan_accel', 300., above=0.)
         self.default_tag_parsing = config.getboolean('tag_parsing', True)
         self.default_debug = config.getint('debug', 1, minval=0, maxval=4)
         self._register_pin_chip()
@@ -536,6 +560,29 @@ class AFCPN532Manager:
             gcmd.respond_info(message)
         except Exception:
             self.gcode.respond_info(message)
+
+    def _debug_report(self, reader, gcmd, message, level=1):
+        """Log diagnostics and mirror level-one summaries to the web console."""
+        debug = getattr(reader, 'debug', getattr(self, 'default_debug', 0))
+        if debug < level:
+            return
+        message = '[afc_pn532 %s] %s' % (reader.lane, message)
+        logger.info(message)
+        if debug == 1:
+            self._respond_info(gcmd, message)
+
+    @staticmethod
+    def _deep_read_result(parsed_uid, metadata):
+        if parsed_uid is None:
+            return 'deep tag read result=no UID'
+        if not isinstance(metadata, dict):
+            return 'deep tag read result=UID-only uid=%s metadata=none' % parsed_uid
+        fields = ('tag_format', 'brand', 'material', 'material_detail',
+                  'color_hex', 'spoolman_id')
+        summary = ' '.join('%s=%s' % (key, metadata[key])
+                           for key in fields if metadata.get(key) is not None)
+        return 'deep tag read result=metadata uid=%s%s' % (
+            parsed_uid, (' ' + summary) if summary else ' (no known fields)')
 
     def _dispatch_reader_read(self, gcmd, reader):
         """Read a UID first, then resolve Spoolman before reading tag memory."""
@@ -686,15 +733,26 @@ class AFCPN532Manager:
         # With Spoolman disabled, rich parsing is the primary path. If the
         # lookup service is unavailable, fall back to the same local parse.
         if metadata is None and not self.spoolman_lookup:
+            self._debug_report(reader, gcmd,
+                               'deep tag read started (Spoolman lookup disabled)')
             metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
+            self._debug_report(reader, gcmd,
+                               self._deep_read_result(uid, metadata))
         self._respond_info(gcmd, '[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         self._report_tag_metadata(gcmd, reader, metadata)
         if self.spoolman_lookup:
             queued = self.lookup_spool(reader, uid, metadata,
                                        parse_on_miss=parse_on_miss)
             if not queued and metadata is None:
+                self._debug_report(reader, gcmd,
+                                   'deep tag read started (Spoolman unavailable)')
                 metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
+                self._debug_report(reader, gcmd,
+                                   self._deep_read_result(uid, metadata))
                 self._report_tag_metadata(gcmd, reader, metadata)
+            elif queued:
+                self._debug_report(reader, gcmd,
+                                   'Spoolman lookup queued for UID=%s' % uid)
 
     def _report_tag_metadata(self, gcmd, reader, metadata):
         if not isinstance(metadata, dict):
@@ -873,12 +931,26 @@ class AFCPN532Manager:
             logger.info('[afc_pn532 %s] lane spool changed during lookup', reader.lane)
             return
         if len(matches) != 1 and parse_on_miss:
+            self._debug_report(reader, self.gcode,
+                               'deep tag read started (Spoolman miss)')
             try:
                 parsed_uid, metadata = reader.read_tag(parse_metadata=True)
             except Exception as exc:
                 logger.warning('[afc_pn532 %s] rich-tag fallback failed: %s',
                                reader.lane, exc)
                 parsed_uid, metadata = None, None
+                self._debug_report(reader, self.gcode,
+                                   'deep tag read result=error error=%s' % exc)
+            else:
+                if _uid_normalize(parsed_uid) != uid:
+                    self._debug_report(
+                        reader, self.gcode,
+                        'deep tag read result=UID mismatch expected=%s actual=%s' %
+                        (uid, _uid_normalize(parsed_uid) or '-'))
+                else:
+                    self._debug_report(
+                        reader, self.gcode,
+                        self._deep_read_result(parsed_uid, metadata))
             if _uid_normalize(parsed_uid) == uid:
                 self._report_tag_metadata(self.gcode, reader, metadata)
                 # A plain parse result is only reported when auto-create is
