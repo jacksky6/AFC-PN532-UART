@@ -12,6 +12,8 @@ older UART branches or unrelated upstream branches.
 
 - Keep PN532 protocol and MCU transport independent from AFC lane state.
 - Keep lane selection, motion, and Spoolman assignment in the AFC adapter.
+- Apply a completed background Spoolman lookup with AFC's
+  `set_spoolID(..., gcmd="callback")` API.
 - Keep network requests off the Klipper reactor thread.
 - Keep all scan moves bounded and opt-in.
 - Preserve a successfully read UID when rich tag capture or parsing fails.

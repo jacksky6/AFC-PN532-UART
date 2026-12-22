@@ -642,7 +642,7 @@ class AFCPN532Manager:
             return
         spool_id = matches[0].get('id')
         try:
-            self.afc.spool.set_spoolID(lane, int(spool_id))
+            self.afc.spool.set_spoolID(lane, int(spool_id), gcmd='callback')
             logger.info('[afc_pn532 %s] UID %s assigned Spoolman spool %s',
                         reader.lane, uid, spool_id)
         except Exception as exc:

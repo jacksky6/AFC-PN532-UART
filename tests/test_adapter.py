@@ -219,9 +219,13 @@ def _result_manager(generation=1):
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
     manager._lookup_generation = {"lane1": generation}
     calls = []
+
+    def set_spool_id(self, lane, spool_id, *, gcmd):
+        calls.append((lane, spool_id, gcmd))
+
     manager.afc = type("AFC", (), {
         "spool": type("Spool", (), {
-            "set_spoolID": lambda self, lane, spool_id: calls.append((lane, spool_id))
+            "set_spoolID": set_spool_id
         })()
     })()
     return manager, calls
@@ -264,4 +268,4 @@ def test_current_unique_lookup_updates_only_its_lane():
 
     manager._apply_spool_result(lane, reader, "ABCD", [{"id": 12}], 1, None)
 
-    assert calls == [(lane, 12)]
+    assert calls == [(lane, 12, "callback")]
