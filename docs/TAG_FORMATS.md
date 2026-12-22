@@ -4,13 +4,44 @@ The reader always obtains a hardware UID first. Rich memory parsing is a
 second step and is only required when Spoolman has no unique UID match or when
 Spoolman lookup is disabled.
 
-## Supported paths
+## Supported formats
 
-The parser can recognize UID-only cards, TigerTag, OpenSpool, OpenTag3D,
-OpenPrintTag, Bambu Lab, QIDI, Creality, SimplyPrint URL, and generic NDEF
-JSON records. Parsed fields may include material, brand, color, diameter,
-weight, temperatures, SKU, and an embedded positive `spool_id` or
-`spoolman_id`.
+The PN532 first reads a card UID. Rich parsing is available for these readable
+Type A tag formats:
+
+- TigerTag
+- OpenSpool
+- OpenTag3D
+- OpenPrintTag
+- Bambu Lab
+- QIDI Box and supported QIDI URL records
+- Creality, including supported encrypted and CFS layouts
+- ELEGOO binary tags
+- Anycubic ACE tags
+- SimplyPrint URLs
+- Generic NDEF JSON records, including an embedded positive `spool_id` or
+  `spoolman_id`
+
+The parser may return material, brand, color, filament diameter and weight,
+temperatures, SKU, spool identity, and format-specific fields. The exact fields
+depend on the tag. UID reading remains available when the memory format is
+unrecognized or rich parsing fails.
+
+## AFC lane fields
+
+When `spoolman_lookup: False`, the add-on writes only the parsed fields that AFC
+can accept through its existing lane commands:
+
+| Tag data | AFC lane update |
+|---|---|
+| `color_hex`, `second_color_hex` | Color |
+| `material`, `density`, `diameter_mm`, `spool_weight_g` | Material properties |
+| `weight_g` | Filament weight |
+| `brand`, `material_detail` | Vendor and filament name |
+| `bed_temp`, `extruder_temp` | Spool temperatures |
+
+Other format-specific fields may be reported by parsing but are not currently
+written to AFC lane data. Missing or invalid fields are left unchanged.
 
 PrusaTag and ISO 15693 / SLIX2 are outside this PN532 Type-A UART project's
 scope. A card that is readable but has an unsupported memory format still
