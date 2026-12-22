@@ -71,5 +71,6 @@ For a stationary test, use `RFID_HUB_READ LANE=lane1`. To explicitly run the
 bounded motion scan after the stationary read, use
 `RFID_HUB_READ LANE=lane1 SCAN=1`. This manual mode bypasses only the automatic
 `prep_active` callback requirement. Hub occupancy, lane state, endstop, motion,
-and return checks remain enabled. See [configuration](CONFIGURATION.md) for
-lane mappings.
+and return checks remain enabled. The motion scan is queued until the current
+G-code command releases Klipper's G-code mutex, then waits for AFC prep work to
+finish. See [configuration](CONFIGURATION.md) for lane mappings.

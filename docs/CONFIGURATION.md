@@ -163,6 +163,9 @@ the stationary read misses. This explicit command does not require AFC's
 `prep_active` callback, but it still requires an idle printer, a triggered
 lane prep/load state, an untriggered physical Hub switch, a registered PN532
 endstop, and a safe return path. It does not bypass any of those checks.
+The moving scan is queued until the current G-code command releases Klipper's
+G-code mutex. It waits up to 15 seconds for Klipper and AFC prep activity to
+become idle, then cancels if printing or paused activity starts.
 Automatic reads are attached to AFC's successful post-prep hook. The add-on
 chains the lane's existing `post_prep_macro` before its scan and does not
 require users to edit that macro. Set `auto_scan: False` to leave AFC's hook

@@ -21,6 +21,7 @@ DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
 PROBE_POLL_INTERVAL = 0.020
 STARTUP_CONSOLE_DELAY = 2.0
+MANUAL_SCAN_WAIT = 15.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
@@ -456,6 +457,7 @@ class AFCPN532Manager:
         self._lookup_generation = {}
         self._post_prep_macros = {}
         self._pending_scans = {}
+        self._pending_manual_scans = {}
         self._startup_console_messages = []
         self._startup_console_reported = False
         self._startup_console_timer = None
@@ -815,12 +817,71 @@ class AFCPN532Manager:
         if (self.afc.function.is_printing(check_movement=True)
                 or self.afc.function.is_paused()):
             raise gcmd.error('manual PN532 scan requires an idle, unpaused printer')
-        mutex = self.gcode.get_mutex()
-        if mutex.test():
-            raise gcmd.error('manual PN532 scan is blocked by another motion operation')
-        self._respond_info(gcmd, '[afc_pn532 %s] manual scan started' % reader.lane)
-        with mutex:
-            self._auto_scan(reader, lane, gcmd)
+        if reader.lane in self._pending_scans:
+            self._respond_info(
+                gcmd, '[afc_pn532 %s] an AFC post-prep scan is already queued' %
+                reader.lane)
+            return
+        if reader.lane in self._pending_manual_scans:
+            self._respond_info(
+                gcmd, '[afc_pn532 %s] a manual scan is already queued' % reader.lane)
+            return
+
+        self._respond_info(
+            gcmd, '[afc_pn532 %s] manual scan queued; waiting for Klipper to become idle' %
+            reader.lane)
+        self._schedule_manual_scan(reader, lane, gcmd)
+
+    def _schedule_manual_scan(self, reader, lane, gcmd):
+        """Run a manual moving scan after the current G-code releases its mutex."""
+        deadline = self.reactor.monotonic() + MANUAL_SCAN_WAIT
+
+        def finish(message=None, error=False):
+            self._pending_manual_scans.pop(reader.lane, None)
+            self.reactor.unregister_timer(timer)
+            if message:
+                log = logger.error if error else logger.info
+                log('[afc_pn532 %s] %s', reader.lane, message)
+                self._respond_info(gcmd, '[afc_pn532 %s] %s' %
+                                   (reader.lane, message))
+            return self.reactor.NEVER
+
+        def run(eventtime):
+            if self.printer.is_shutdown():
+                return finish('manual scan cancelled because Klipper is shut down',
+                              error=True)
+            if (self.afc.function.in_print()
+                    or self.afc.function.is_paused()
+                    or self.afc.function.is_printing(check_movement=True)):
+                return finish('manual scan cancelled because the printer is no longer idle',
+                              error=True)
+            mutex = self.gcode.get_mutex()
+            if (mutex.test()
+                    or any(getattr(item, 'prep_active', False)
+                           for item in self.afc.lanes.values())):
+                if eventtime >= deadline:
+                    return finish(
+                        'manual scan timed out waiting for Klipper and AFC to become idle',
+                        error=True)
+                return eventtime + .25
+
+            self._pending_manual_scans.pop(reader.lane, None)
+            self.reactor.unregister_timer(timer)
+            try:
+                with mutex:
+                    self._respond_info(
+                        gcmd, '[afc_pn532 %s] manual scan started' % reader.lane)
+                    self._auto_scan(reader, lane, gcmd)
+            except Exception as exc:
+                message = 'manual scan failed: %s' % exc
+                logger.error('[afc_pn532 %s] %s', reader.lane, message)
+                self._respond_info(
+                    gcmd, '[afc_pn532 %s] %s' % (reader.lane, message))
+            return self.reactor.NEVER
+
+        timer = self.reactor.register_timer(
+            run, self.reactor.monotonic() + .05)
+        self._pending_manual_scans[reader.lane] = timer
 
     def cmd_post_prep(self, gcmd):
         lane_name = gcmd.get('LANE', None)

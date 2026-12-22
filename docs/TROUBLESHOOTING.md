@@ -25,6 +25,9 @@ RFID_HUB_READ LANE=lane1 SCAN=1
 `debug: 1`, the console shows the high-level UID, Spoolman lookup, and deep
 tag-read phases. Use Klipper's log at
 `debug: 3` or `4` for bridge frames, PN532 acknowledgements, and target details.
+`SCAN=1` reports that the scan is queued, then starts it after the command's
+G-code lock is released. If AFC prep activity continues, it waits up to 15
+seconds and reports a timeout instead of starting while the lane is busy.
 Check the
 configured `rx_gain` against the supported values `18, 23, 33, 38, 43, 48`.
 The default is 38 dB, the PN532 Type-A default. Gain has a large effect on

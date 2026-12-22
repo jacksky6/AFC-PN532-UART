@@ -591,8 +591,10 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
     manager.readers = {"lane1": reader}
     manager._post_prep_macros = {"lane1": "USER_POST_PREP"}
     manager._pending_scans = {}
+    manager._pending_manual_scans = {}
     manager.reactor = MagicMock()
     manager.reactor.monotonic.return_value = 10.
+    manager.reactor.NEVER = 9999999999.
     manager.printer = MagicMock()
     manager.printer.is_shutdown.return_value = False
     manager.gcode = MagicMock()
@@ -617,7 +619,7 @@ def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():
     lane.home_to.assert_called_once()
 
 
-def test_read_scan_parameter_runs_manual_bounded_scan():
+def test_read_scan_parameter_queues_manual_bounded_scan():
     manager, lane, reader = _scan_setup()
     manager.spoolman_lookup_requested = False
     manager._auto_scan = MagicMock()
@@ -628,8 +630,73 @@ def test_read_scan_parameter_runs_manual_bounded_scan():
 
     manager.cmd_read(gcmd)
 
-    manager._auto_scan.assert_called_once_with(reader, lane, gcmd)
+    manager._auto_scan.assert_not_called()
     gcmd.get_int.assert_called_once_with('SCAN', 0, minval=0, maxval=1)
+    callback = manager.reactor.register_timer.call_args.args[0]
+    callback(10.05)
+    manager._auto_scan.assert_called_once_with(reader, lane, gcmd)
+    assert 'lane1' not in manager._pending_manual_scans
+
+
+def test_manual_scan_waits_for_current_gcode_mutex_to_release():
+    manager, lane, reader = _scan_setup()
+    manager.spoolman_lookup_requested = False
+    manager._auto_scan = MagicMock()
+    mutex = manager.gcode.get_mutex.return_value
+    mutex.test.side_effect = [True, False]
+    gcmd = MagicMock()
+    gcmd.get.side_effect = lambda name, default=None: (
+        'lane1' if name == 'LANE' else default)
+    gcmd.get_int.return_value = 1
+
+    manager.cmd_read(gcmd)
+    callback = manager.reactor.register_timer.call_args.args[0]
+
+    assert callback(10.05) == 10.30
+    manager._auto_scan.assert_not_called()
+    assert callback(10.30) == manager.reactor.NEVER
+    manager._auto_scan.assert_called_once_with(reader, lane, gcmd)
+    manager.reactor.unregister_timer.assert_called_once()
+
+
+def test_manual_scan_times_out_if_gcode_mutex_stays_busy():
+    manager, lane, reader = _scan_setup()
+    manager.spoolman_lookup_requested = False
+    manager._auto_scan = MagicMock()
+    manager.gcode.get_mutex.return_value.test.return_value = True
+    gcmd = MagicMock()
+    gcmd.get.side_effect = lambda name, default=None: (
+        'lane1' if name == 'LANE' else default)
+    gcmd.get_int.return_value = 1
+
+    manager.cmd_read(gcmd)
+    callback = manager.reactor.register_timer.call_args.args[0]
+
+    assert callback(25.05) == manager.reactor.NEVER
+    manager._auto_scan.assert_not_called()
+    assert 'lane1' not in manager._pending_manual_scans
+    assert any('timed out' in call.args[0]
+               for call in gcmd.respond_info.call_args_list)
+
+
+def test_manual_scan_cancels_if_printing_starts_while_queued():
+    manager, lane, reader = _scan_setup()
+    manager.spoolman_lookup_requested = False
+    manager._auto_scan = MagicMock()
+    manager.afc.function.in_print = lambda: True
+    gcmd = MagicMock()
+    gcmd.get.side_effect = lambda name, default=None: (
+        'lane1' if name == 'LANE' else default)
+    gcmd.get_int.return_value = 1
+
+    manager.cmd_read(gcmd)
+    callback = manager.reactor.register_timer.call_args.args[0]
+
+    assert callback(10.05) == manager.reactor.NEVER
+    manager._auto_scan.assert_not_called()
+    assert 'lane1' not in manager._pending_manual_scans
+    assert any('no longer idle' in call.args[0]
+               for call in gcmd.respond_info.call_args_list)
 
 
 def test_read_without_scan_parameter_keeps_stationary_path():
@@ -657,6 +724,8 @@ def test_manual_scan_keeps_hub_and_lane_guards():
     gcmd.get_int.return_value = 1
 
     manager.cmd_read(gcmd)
+    callback = manager.reactor.register_timer.call_args.args[0]
+    callback(10.05)
 
     lane.home_to.assert_not_called()
 
