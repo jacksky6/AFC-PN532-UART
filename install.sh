@@ -215,9 +215,13 @@ else
     warning "AFC reader configuration is not installed yet."
 fi
 if [ "$CONFIG_ACTION" = OfferUpgrade ]; then
-    [ -f "$CONFIG_BASELINE" ] || fail "Missing reader config migration baseline: $CONFIG_BASELINE"
-    [ -f "$MERGE_SCRIPT" ] || fail "Missing reader config merge tool: $MERGE_SCRIPT"
-    command -v python3 >/dev/null 2>&1 || fail "python3 is required to merge an existing reader configuration"
+    if [ ! -f "$CONFIG_BASELINE" ]; then
+        CONFIG_ACTION=Keep
+        warning "No migration baseline for the existing reader config; preserving it."
+    else
+        [ -f "$MERGE_SCRIPT" ] || fail "Missing reader config merge tool: $MERGE_SCRIPT"
+        command -v python3 >/dev/null 2>&1 || fail "python3 is required to merge an existing reader configuration"
+    fi
 fi
 
 SOURCE="$ROOT/klippy/extras"

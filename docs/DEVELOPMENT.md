@@ -39,14 +39,13 @@ The tests use fake Klipper/AFC objects and do not establish hardware timing,
 tag read range, physical return accuracy, or CAN/USB load. Those properties
 must be reported separately from unit-test results.
 
-## Reader configuration migrations
+## Reader configuration
 
-When changing the shipped reader configuration, increment its
-`config-version` comment. Before editing the template, save the previous
-version unchanged as `config/history/<old-version>.cfg`. The installer uses
-that snapshot to distinguish user edits and omissions from template defaults.
-Keep the merge rules covered by `tests/test_config_merge.py`, especially
-preservation of user values, removed options, custom sections, and lane count.
+The installer copies the shipped reader configuration only when the target
+file is missing. Existing user files are preserved. There are currently no
+historical configuration snapshots in this repository, so an older config is
+not migrated automatically. If a migration is added later, include a baseline
+and tests that cover user values, omissions, custom sections, and lane count.
 
 ## Commit practice
 

@@ -73,32 +73,31 @@ remains in place.
 
 On first install the script copies `config/afc_pn532.cfg` to
 `afc_pn532.cfg` in the printer config directory after you confirm setup. It
-contains active defaults for four BoxTurtle lanes on UART channels 0-3. Edit
-the MCU name and remove or change reader sections to match your setup.
+contains active defaults for four BoxTurtle lanes on UART channels 0-3, plus
+matching `[AFC_stepper laneN]` sections that register the reader virtual
+endstops. Klipper merges these sections into AFC's existing lane sections.
+Update the bridge MCU connection and remove or change the reader and lane
+sections to match your setup. If a lane already defines `homing_endstop_pins`,
+combine its existing names and the PN532 endstop in a single comma-separated
+option. The `[mcu rfid]` section is active for CAN and contains a UUID
+placeholder that must be replaced. For USB, replace its CAN options with a
+serial-by-id path.
 
-The template and generated configuration carry a numeric configuration
-version. An older or unversioned existing file prompts before upgrade. If you
-accept, the installer saves a timestamped backup and merges against the
-matching historical template. User-selected values and custom options are
-retained. Options that still match an old default adopt a changed default,
-while intentionally omitted options and lane sections stay omitted. Removed
-managed options are dropped, and new template options are added to existing
-sections. Custom sections are retained. A matching version or a newer existing
-version is preserved without changes. If a historical baseline is unavailable,
-the installer leaves the existing file untouched. Increment `config-version`
-when changing the shipped configuration and keep a snapshot in
-`config/history/<old-version>.cfg` for future migrations.
+The installer copies the template only when `afc_pn532.cfg` is missing. An
+existing configuration is preserved during reinstall. This project currently
+ships no configuration history snapshots, so older or unversioned files are
+preserved when no matching migration baseline is available. To use the current
+template, back up and remove the existing `afc_pn532.cfg` before reinstalling.
 
-The installer does not define or modify an `[mcu ...]` section. Point each
-reader's `uart_mcu` at the MCU name already used by your printer configuration.
 The file is outside the AFC-managed directory. Add an explicit include for it:
 
 ```ini
 [include afc_pn532.cfg]
 ```
 
-If using the optional virtual endstop, process the include before the relevant
-`[AFC_stepper ...]` section so Klipper can resolve the pin during configuration.
+Klipper resolves the merged lane and endstop configuration when loading the
+complete printer configuration. AFC's ordinary homing remains on its selected
+endstop because the PN532 virtual endstop is only chosen explicitly.
 
 Restart the Klipper service manually when the printer is idle and your
 configuration is ready. The installer never prompts for or performs a restart.

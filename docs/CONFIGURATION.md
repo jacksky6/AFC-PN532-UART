@@ -4,22 +4,30 @@ This add-on supports AFC BoxTurtle installations with one PN532 HSU/UART
 reader per lane. The supplied configuration template shows the standard
 four-lane layout, mapping `lane1` through `lane4` to UART channels `0` through
 `3`. Remove unused sections or edit lane names and channel assignments to
-match the installation. The add-on does not configure AFC lanes for you. The
-lane names in `[afc_pn532 <lane>]` and `[AFC_stepper <lane>]` must match
-exactly.
+match the installation. The template adds the PN532 virtual endstop to the
+matching AFC lane section. Lane names in `[afc_pn532 <lane>]` and
+`[AFC_stepper <lane>]` must match exactly.
 
 ## Hardware and firmware boundary
 
 Install the custom firmware only on the RFID-UART-HUB MCU. The BoxTurtle MMU
 controller remains on standard Klipper firmware. The bridge is configured as a
-normal `[mcu ...]` over CAN or native USB. Each physical PN532 uses one unique
-hardware UART channel on that bridge.
+normal `[mcu ...]` over CAN or native USB. The shipped config has an active CAN
+`[mcu rfid]` section with a UUID placeholder. Replace it with the hub's CAN UUID
+and interface. For native USB, replace the CAN options with the hub's
+serial-by-id path. Each physical PN532 uses one unique hardware UART channel on
+that bridge.
 
 ## Reader sections
 
 Put shared reader settings in `[afc_pn532]`. They apply to every lane and can
 be overridden in an individual `[afc_pn532 <lane>]` section. Lane sections
 normally only need `uart_mcu` and `uart_channel`.
+
+`probe_poll_interval` sets the virtual-endstop polling interval in seconds.
+`spoolman_lookup` enables UID lookup and automatic lane assignment when a
+unique Spoolman match is found. `spoolman_rfid_key` names the legacy Spoolman
+extra field to search for the UID. Native Spoolman tags are also searched.
 
 `rx_gain` accepts `18`, `23`, `33`, `38`, `43`, or `48` dB and defaults to
 `38` dB, the PN532 Type-A receiver default. Initialization writes both the
@@ -39,12 +47,19 @@ limited to 200 mm. `scan_speed` and
 `scan_accel` apply only to the optional motion scan. `scan_timeout` is the
 PN532 target-detection timeout used by stationary reads and motion scans.
 
-## Optional virtual endstop
+## Virtual endstop mappings
 
-Add `afc_pn532:<lane>` to the corresponding `homing_endstop_pins` list to
-make that reader available as a software homing endstop. The add-on polls
-PN532 presence without blocking a Klipper homing callback. The endstop is only
-used by `RFID_HUB_SCAN` or by an explicit AFC homing command.
+The default four-lane configuration includes an `homing_endstop_pins` entry
+for each matching `[AFC_stepper laneN]`. Klipper merges these repeated sections
+with AFC's lane definitions. AFC's normal homing continues to use its selected
+endstop. The PN532 endstop is selected explicitly by `RFID_HUB_SCAN` or an
+explicit AFC homing command.
+
+If a lane already has a custom `homing_endstop_pins` option, combine the
+existing endstop names and `afc_pn532:<lane>` in one comma-separated option.
+Duplicate option values do not combine automatically.
+
+The add-on polls PN532 presence without blocking a Klipper homing callback.
 
 A motion scan must be bounded and explicitly enabled. Use it only while the
 printer is idle, the lane is not loaded to the hub, and the reader is on that
