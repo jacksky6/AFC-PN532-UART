@@ -7,10 +7,17 @@ request runs on Klipper's reactor thread.
 
 ## Configuration
 
+Use Spoolman **v0.27.0 or newer**. Version 0.27.0 introduced the native
+electronic-tag API used to associate a UID with a spool. Older versions do not
+support this native binding and are outside the supported configuration.
+Spoolman `rfid_tag` custom extra fields are not required for native tag lookup
+or linking.
+
 ```ini
 [afc_pn532]
 spoolman_lookup: True
 spoolman_auto_create: False
+# Optional legacy extra-field search key. Native tag linking needs no extra field.
 spoolman_rfid_key: rfid
 ```
 
@@ -19,6 +26,9 @@ reader goes directly to the configured tag parser and does not contact
 Spoolman. Parsed fields are then written to the AFC lane using AFC's public
 commands. `spoolman_auto_create` has no effect while lookup is disabled. It is
 `False` by default because creating a database record is a persistent action.
+`spoolman_rfid_key` only searches legacy custom extra fields on existing
+records. It can be omitted when all tags are stored through Spoolman's native
+electronic-tag API.
 
 When `spoolman_lookup: True`, startup checks Moonraker's `server/config` for a
 configured `[spoolman]` section. If the section or its server URL is absent,
@@ -61,9 +71,10 @@ With lookup enabled, the sequence is:
 6. On a miss, read the tag memory and parse supported metadata. The UID is
    preserved if the memory read or parser fails.
 
-Native Spoolman tags and the configured extra field are compared after removing
-separators and upper-casing hex digits. The compatibility fallback also checks
-`rfid_tag` and `rfid` fields, including JSON arrays and comma-separated values.
+Native Spoolman tags are compared after removing separators and upper-casing
+hex digits. For existing records, the compatibility lookup also checks the
+configured legacy extra field plus `rfid_tag` and `rfid`, including JSON arrays
+and comma-separated values. New UID links use Spoolman's native tag API.
 Duplicate, conflicting, stale, or failed matches never overwrite the current
 lane assignment. A delayed reply is discarded if a newer read, tag removal, or
 manual spool change occurred first.
