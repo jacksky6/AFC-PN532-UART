@@ -289,7 +289,7 @@ else:
 
     def test_newer_config_is_preserved_without_upgrade_prompt(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        newer = "# AFC-PN532-UART config-version: 7\n# Keep newer settings\n"
+        newer = "# AFC-PN532-UART config-version: 8\n# Keep newer settings\n"
         self.afc_config.write_text(newer)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)

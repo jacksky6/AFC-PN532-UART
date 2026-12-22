@@ -75,7 +75,10 @@ for the full lane path, since a larger value can move filament farther into
 shared or toolhead paths. Zero keeps the stationary check only.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
 the automatic scan and default to AFC's short homing values, 50 mm/s and
-300 mm/s². `scan_timeout` is the PN532 target-detection timeout.
+300 mm/s². PN532 target detection uses an internal 0.5-second timeout. It is
+fixed for this reader implementation and is not exposed as a configuration
+option. If an existing `afc_pn532.cfg` contains `scan_timeout`, remove that
+line manually before restarting Klipper.
 
 `debug` accepts levels from 0 through 4. Level 1 logs high-level scan and deep
 tag-read phases to `klippy.log` and mirrors those summaries to the Fluidd or

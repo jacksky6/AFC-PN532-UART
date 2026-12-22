@@ -18,6 +18,7 @@ from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
 DEFAULT_SCAN_DISTANCE = 700.0
+DEFAULT_SCAN_TIMEOUT = 0.5
 PROBE_POLL_INTERVAL = 0.020
 STARTUP_CONSOLE_DELAY = 2.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
@@ -254,8 +255,7 @@ class AFCPN532Reader:
         self.uart_channel = config.getint('uart_channel', 0, minval=0, maxval=3)
         self.rx_gain = _validate_rx_gain(
             config, config.getint('rx_gain', manager.default_rx_gain))
-        self.scan_timeout = config.getfloat(
-            'scan_timeout', manager.default_scan_timeout, above=0.)
+        self.scan_timeout = DEFAULT_SCAN_TIMEOUT
         self.scan_distance = config.getfloat(
             'scan_distance', manager.default_scan_distance, minval=0.)
         self.auto_scan = config.getboolean('auto_scan', manager.auto_scan)
@@ -469,8 +469,6 @@ class AFCPN532Manager:
         self.spoolman_rfid_key = config.get('spoolman_rfid_key', 'rfid')
         self.default_rx_gain = _validate_rx_gain(
             config, config.getint('rx_gain', 38))
-        self.default_scan_timeout = config.getfloat(
-            'scan_timeout', .35, above=0.)
         self.default_scan_distance = config.getfloat(
             'scan_distance', DEFAULT_SCAN_DISTANCE, minval=0.)
         self.default_scan_speed = config.getfloat('scan_speed', 50., above=0.)

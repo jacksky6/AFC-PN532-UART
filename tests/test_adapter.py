@@ -12,6 +12,7 @@ from extras.afc_pn532 import (
     AFCPN532Manager,
     AFCPN532Reader,
     DEFAULT_SCAN_DISTANCE,
+    DEFAULT_SCAN_TIMEOUT,
     _firmware_summary,
     _find_spool_matches,
     _metadata_spoolman_id,
@@ -282,8 +283,10 @@ class _FakePN532Driver:
     def __init__(self, target):
         self.target = target
         self.released = []
+        self.timeouts = []
 
     def read_target(self, timeout=None):
+        self.timeouts.append(timeout)
         return self.target
 
     def _release_current_target(self, reason="manual"):
@@ -293,7 +296,7 @@ class _FakePN532Driver:
 def _reader_for_tag(target, tag_parsing=True):
     reader = AFCPN532Reader.__new__(AFCPN532Reader)
     reader.initialized = True
-    reader.scan_timeout = .35
+    reader.scan_timeout = .5
     reader.tag_parsing = tag_parsing
     reader.debug = 1
     reader.lane = "lane1"
@@ -315,6 +318,13 @@ def test_reader_preserves_uid_when_rich_read_fails():
     assert reader.present is True
     assert reader.last_uid == uid
     assert reader.driver.released == ["afc_rich_read_complete"]
+    assert reader.driver.timeouts == [.6]
+
+
+def test_scan_timeout_is_internal_and_not_in_shipped_config():
+    template = (Path(__file__).resolve().parents[1] / "config/afc_pn532.cfg")
+    assert DEFAULT_SCAN_TIMEOUT == .5
+    assert "scan_timeout:" not in template.read_text()
 
 
 def test_reader_can_disable_rich_read_and_keep_uid():

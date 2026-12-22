@@ -14,7 +14,7 @@ OPTION_RE = re.compile(r"^\s*([^#;\s][^:]*?)\s*:(.*)$")
 VERSION_RE = re.compile(r"^\s*#\s*AFC-PN532-UART config-version:\s*\d+\s*$", re.I)
 LANE_SECTION_RE = re.compile(r"^afc_pn532\s+lane\d+$", re.I)
 MOVED_LANE_OPTIONS = {
-    "rx_gain", "scan_timeout", "tag_parsing", "scan_distance",
+    "rx_gain", "tag_parsing", "scan_distance",
     "scan_speed", "scan_accel", "debug",
 }
 
