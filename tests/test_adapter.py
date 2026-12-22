@@ -410,6 +410,18 @@ def test_automatic_prep_scan_uses_stationary_tag_without_moving_lane():
     manager._report_auto_tag.assert_called_once_with(manager.gcode, reader, "ABCD", None, parse_on_miss=True)
 
 
+def test_automatic_static_read_parses_directly_when_spoolman_is_disabled():
+    manager, lane, reader = _scan_setup(replies=[("ABCD", {"material": "PLA"})])
+    reader.read_uid.return_value = "ABCD"
+    manager.spoolman_lookup = False
+    manager._report_auto_tag = AFCPN532Manager._report_auto_tag.__get__(manager)
+    manager._report_tag_metadata = MagicMock()
+    manager._auto_scan(reader, lane, manager.gcode)
+    reader.read_tag.assert_called_once_with(parse_metadata=True)
+    manager._report_tag_metadata.assert_called_once_with(
+        manager.gcode, reader, {"material": "PLA"})
+
+
 def test_prep_scan_moves_back_from_hub_and_rewinds_on_the_reverse_leg():
     manager, lane, reader = _scan_setup(replies=[("ABCD", None)])
     manager._auto_scan(reader, lane, manager.gcode)
@@ -507,7 +519,3 @@ def test_no_blind_return_after_afc_reports_motion_error():
         manager._auto_scan(reader, lane, manager.gcode)
     lane.move.assert_not_called()
     lane.do_enable.assert_called_with(False)
-
-
-
-\n

@@ -58,4 +58,3 @@ and creates `afc_pn532.cfg` when missing. It does not restart Klipper. Existing
 configuration is preserved unless you explicitly approve a versioned merge.
 After changing the configuration, restart Klipper manually while the printer
 is idle.
-

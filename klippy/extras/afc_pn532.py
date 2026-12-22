@@ -681,10 +681,18 @@ class AFCPN532Manager:
                         reader.lane, abs(travel))
 
     def _report_auto_tag(self, gcmd, reader, uid, metadata, parse_on_miss=False):
+        # With Spoolman disabled, rich parsing is the primary path. If the
+        # lookup service is unavailable, fall back to the same local parse.
+        if metadata is None and not self.spoolman_lookup:
+            metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
         self._respond_info(gcmd, '[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         self._report_tag_metadata(gcmd, reader, metadata)
         if self.spoolman_lookup:
-            self.lookup_spool(reader, uid, metadata, parse_on_miss=parse_on_miss)
+            queued = self.lookup_spool(reader, uid, metadata,
+                                       parse_on_miss=parse_on_miss)
+            if not queued and metadata is None:
+                metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
+                self._report_tag_metadata(gcmd, reader, metadata)
 
     def _report_tag_metadata(self, gcmd, reader, metadata):
         if not isinstance(metadata, dict):
@@ -920,6 +928,3 @@ def load_config_prefix(config):
     if manager is None:
         manager = printer.load_object(config, 'afc_pn532')
     return AFCPN532Reader(config, manager)
-
-
-\n
