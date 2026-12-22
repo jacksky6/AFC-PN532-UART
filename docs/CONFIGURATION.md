@@ -68,7 +68,7 @@ existing endstop names and `afc_pn532:<lane>` in one comma-separated option.
 Duplicate option values do not combine automatically.
 
 The [automatic scan](AUTOMATIC_SCANNING.md) stays within the individual
-lane's calibrated travel. The add-on does not change AFC `load_to_hub`.
+lane's configured travel. The add-on does not change AFC `load_to_hub`.
 
 ## Commands
 
@@ -79,8 +79,7 @@ RFID_HUB_STATUS
 ```
 
 The add-on registers only `RFID_HUB_*` commands to keep AFC's command names
-available. Update any macros that call the old `AFC_NFC_*` commands. Keep
-the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
+available. Keep the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
 
 `RFID_HUB_READ` performs a stationary UID read. When Spoolman lookup is
 enabled, the UID is resolved through the Moonraker Spoolman proxy in a

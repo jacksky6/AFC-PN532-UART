@@ -8,16 +8,19 @@ can start a forward motion scan.
 
 The scan always moves **forward from the lane's current AFC position**. It may
 cross the shared Hub switch, matching Happy Hare's NFC scan behavior. Motion is
-allowed only when the physical Hub reports empty and no AFC lane is already
-loaded into the Hub. A virtual Hub cannot prove that condition, so it permits a
-stationary read but disables motion scanning.
+allowed only when the physical Hub reports empty. A virtual Hub cannot prove
+that condition, so it permits a stationary read but disables motion scanning.
 
-The target lane must also have `loaded_to_hub: False` when the hook runs. With
-AFC's default `load_to_hub: True`, `prep_post_load` may already place filament
-in the shared Hub, and the plugin correctly refuses to push another lane into
-that path. For automatic motion scanning, configure the lane so AFC leaves it
-at the pre-Hub parking position until this read completes. This is a lane
-setup decision, not a runtime override by the plugin.
+`load_to_hub: True` does not disable this scan. In BoxTurtle, AFC calibrates
+`dist_hub` from the lane drive to the Hub sensor and parks the filament short
+of that sensor by `hub_clear_move_dis`. Its `loaded_to_hub` flag describes this
+staged parking position. It does not prove that the shared Hub path is
+occupied. The plugin therefore uses the physical Hub switch (`hub.state`) as
+the occupancy guard. No `load_to_hub` override is required.
+
+`load_to_hub: False` remains an AFC behavior choice. It leaves the filament at
+the load-sensor position and changes the normal BoxTurtle staging workflow.
+Use it only when that altered AFC behavior is wanted for a separate reason.
 
 ## Motion and return
 
@@ -48,7 +51,8 @@ plugin cannot measure slip, slack, or the merge position. It does not use
   It drops stale requests and skips prints, pauses, direct-hub lanes, virtual
   hubs, occupied hubs, and lanes with an existing tool load.
 - Movement requires PREP and LOAD, an idle drive, a registered reader endstop,
-  an empty physical Hub, and no other lane loaded to the Hub.
+  an empty physical Hub, and no lane loaded into the toolhead or undergoing
+  another PREP cycle.
 - During the move, the PN532 acts as a software endstop. A hit stops the
   search, then the reader checks the tag again before the lane returns. A
   different UID cancels the result. Rich tag parsing happens at the trigger

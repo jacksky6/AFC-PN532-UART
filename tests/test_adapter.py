@@ -445,11 +445,11 @@ def test_scan_from_load_respects_shorter_user_window_and_returns_on_miss():
     manager._report_auto_tag.assert_not_called()
 
 
-def test_other_parked_lanes_do_not_block_but_occupied_hub_does():
+def test_staged_lanes_do_not_block_but_occupied_hub_does():
     manager, lane, reader = _scan_setup()
     manager.afc.lanes["lane2"] = SimpleNamespace(loaded_to_hub=True, tool_loaded=False)
     manager._auto_scan(reader, lane, manager.gcode)
-    lane.home_to.assert_not_called()
+    lane.home_to.assert_called_once()
     manager, lane, reader = _scan_setup()
     lane.hub_obj.state = True
     manager._auto_scan(reader, lane, manager.gcode)
@@ -457,7 +457,7 @@ def test_other_parked_lanes_do_not_block_but_occupied_hub_does():
 
 
 def test_no_motion_for_uncertain_or_unusable_lane():
-    for changes in ({"loaded_to_hub": True}, {"load_state": False}, {"prep_state": False},
+    for changes in ({"load_state": False}, {"prep_state": False},
                     {"is_direct_hub": lambda: True}, {"_endstops": {}},
                     {"tool_loaded": True},
                     {"_synced_to_extruder": "extruder"}):

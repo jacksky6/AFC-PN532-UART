@@ -607,14 +607,16 @@ class AFCPN532Manager:
 
     def _scan_travel(self, lane, reader):
         # The reader scan is always forward from the AFC lane parking position.
-        # It may cross the shared hub endstop, so every filament must be clear
-        # of the hub before motion is authorized.
+        # It may cross the shared hub endstop, so the physical Hub switch is
+        # authoritative for whether the shared path is occupied. AFC's
+        # loaded_to_hub flag means that this lane is staged at its calibrated
+        # pre-Hub parking point. It does not mean the Hub switch is triggered.
         hub = lane.hub_obj
         if (not hub or not getattr(hub, 'switch_pin', None)
                 or hub.is_virtual_pin() or hub.state
-                or self.afc.current or lane.loaded_to_hub
+                or self.afc.current
                 or not lane.prep_state or not lane.load_state
-                or any(item.loaded_to_hub or item.tool_loaded
+                or any(item.tool_loaded
                        or getattr(item, 'prep_active', False)
                        for item in self.afc.lanes.values())):
             return 0.
