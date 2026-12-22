@@ -538,13 +538,17 @@ class AFCPN532Manager:
         return (isinstance(spoolman, dict)
                 and bool(str(spoolman.get('server', '')).strip()))
 
-    def _set_spoolman_config_state(self, configured, state, detail=None):
+    def _set_spoolman_config_state(self, configured, state, detail=None,
+                                   authoritative=False):
         """Apply Spoolman availability on the Klipper reactor thread."""
-        if self.spoolman_config_state != 'pending':
+        if self.spoolman_config_state != 'pending' and not authoritative:
+            return
+        lookup_enabled = bool(self.spoolman_lookup_requested and configured)
+        if (self.spoolman_config_state == state
+                and self.spoolman_lookup == lookup_enabled):
             return
         self.spoolman_config_state = state
-        self.spoolman_lookup = bool(
-            self.spoolman_lookup_requested and configured)
+        self.spoolman_lookup = lookup_enabled
         if self.spoolman_lookup:
             message = 'Moonraker [spoolman] is configured; UID lookup is enabled'
         elif state == 'missing':
@@ -568,7 +572,7 @@ class AFCPN532Manager:
         configured = bool(getattr(afc, 'spoolman', None)) if afc else False
         self._set_spoolman_config_state(
             configured, 'configured' if configured else 'missing',
-            'detected through AFC')
+            'detected through AFC', authoritative=True)
 
     def _start_spoolman_config_check(self):
         """Check Moonraker config without blocking Klipper's reactor thread."""

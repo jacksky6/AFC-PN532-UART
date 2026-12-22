@@ -131,6 +131,22 @@ def test_detected_spoolman_config_enables_requested_lookup():
                for call in manager.gcode.respond_info.call_args_list)
 
 
+def test_afc_moonraker_result_can_resolve_an_earlier_probe_timeout():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.spoolman_lookup_requested = True
+    manager.spoolman_lookup = False
+    manager.spoolman_config_state = "unavailable"
+    manager.gcode = MagicMock()
+    manager.afc = SimpleNamespace(spoolman="http://spoolman:7912")
+    manager.printer = MagicMock()
+    manager.printer.lookup_object.return_value = manager.afc
+
+    manager._handle_afc_moonraker_connect()
+
+    assert manager.spoolman_lookup is True
+    assert manager.spoolman_config_state == "configured"
+
+
 def test_uid_normalization_accepts_common_separators():
     assert _uid_normalize("04:85-1f af") == "04851FAF"
 
