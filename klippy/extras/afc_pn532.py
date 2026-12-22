@@ -8,8 +8,9 @@ from collections import OrderedDict
 import json
 import math
 import re
+import threading
 from urllib.parse import quote, urlencode, urljoin
-from urllib.request import Request
+from urllib.request import Request, urlopen
 
 from .afc_pn532_impl.pn532_uart import PN532UARTDriver
 from .afc_pn532_impl.transport import MCUUARTTransport
@@ -451,7 +452,11 @@ class AFCPN532Manager:
         self._post_prep_macros = {}
         self._pending_scans = {}
         self.afc = None
-        self.spoolman_lookup = config.getboolean('spoolman_lookup', True)
+        self.spoolman_lookup_requested = config.getboolean(
+            'spoolman_lookup', True)
+        self.spoolman_lookup = False
+        self.spoolman_config_state = (
+            'pending' if self.spoolman_lookup_requested else 'disabled')
         self.spoolman_auto_create = config.getboolean('spoolman_auto_create', False)
         self.auto_scan = config.getboolean('auto_scan', True)
         self.probe_poll_interval = config.getfloat('probe_poll_interval', .02,
@@ -479,6 +484,8 @@ class AFCPN532Manager:
         self.gcode.register_command(CMD_POST_PREP, self.cmd_post_prep)
         self.printer.register_event_handler('klippy:connect', self._handle_connect)
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
+        self.printer.register_event_handler(
+            'afc:moonraker_connect', self._handle_afc_moonraker_connect)
 
     def _register_pin_chip(self):
         pins = self.printer.lookup_object('pins')
@@ -502,6 +509,111 @@ class AFCPN532Manager:
     def _handle_connect(self):
         self.afc = self.printer.lookup_object('AFC', None)
         self.initialize_all()
+        if not self.spoolman_lookup_requested:
+            message = ('[afc_pn532] spoolman_lookup is False in [afc_pn532]; '
+                       'direct AFC metadata updates are enabled')
+            logger.info(message)
+            self._respond_info(None, message)
+        elif self.afc is None:
+            self._set_spoolman_config_state(
+                False, 'unavailable',
+                'AFC is unavailable; Spoolman lookup is disabled')
+        else:
+            self._respond_info(
+                None, '[afc_pn532] checking Moonraker config for [spoolman]')
+            self._start_spoolman_config_check()
+
+    @staticmethod
+    def _spoolman_configured_from_response(response):
+        """Return whether Moonraker server/config contains a usable Spoolman section."""
+        if not isinstance(response, dict):
+            return False
+        result = response.get('result', response)
+        if not isinstance(result, dict):
+            return False
+        original = result.get('orig')
+        if not isinstance(original, dict):
+            return False
+        spoolman = original.get('spoolman')
+        return (isinstance(spoolman, dict)
+                and bool(str(spoolman.get('server', '')).strip()))
+
+    def _set_spoolman_config_state(self, configured, state, detail=None):
+        """Apply Spoolman availability on the Klipper reactor thread."""
+        if self.spoolman_config_state != 'pending':
+            return
+        self.spoolman_config_state = state
+        self.spoolman_lookup = bool(
+            self.spoolman_lookup_requested and configured)
+        if self.spoolman_lookup:
+            message = 'Moonraker [spoolman] is configured; UID lookup is enabled'
+        elif state == 'missing':
+            message = ('No usable [spoolman] section found in Moonraker config; '
+                       'spoolman_lookup is disabled and parsed fields will update AFC')
+        elif state == 'unavailable':
+            message = ('Moonraker Spoolman config could not be checked; '
+                       'spoolman_lookup is disabled and parsed fields will update AFC')
+        else:
+            message = 'Spoolman lookup is disabled; parsed fields will update AFC'
+        if detail:
+            message += ' (%s)' % detail
+        logger.info('[afc_pn532] %s', message)
+        self._respond_info(None, '[afc_pn532] ' + message)
+
+    def _handle_afc_moonraker_connect(self):
+        """Use AFC's authoritative Moonraker configuration check when available."""
+        if not self.spoolman_lookup_requested:
+            return
+        afc = self.afc or self.printer.lookup_object('AFC', None)
+        configured = bool(getattr(afc, 'spoolman', None)) if afc else False
+        self._set_spoolman_config_state(
+            configured, 'configured' if configured else 'missing',
+            'detected through AFC')
+
+    def _start_spoolman_config_check(self):
+        """Check Moonraker config without blocking Klipper's reactor thread."""
+        host = getattr(self.afc, 'moonraker_host', 'http://localhost')
+        port = getattr(self.afc, 'moonraker_port', 7125)
+        config_url = urljoin('%s:%s/' % (str(host).rstrip('/'), port),
+                             'server/config')
+        reactor = self.reactor
+        retry_wait = threading.Event()
+
+        def probe():
+            # Klipper can connect before Moonraker finishes starting. Retry in
+            # this worker and let AFC's own first-PREP check settle the result
+            # sooner when it succeeds first.
+            for attempt in range(30):
+                try:
+                    with urlopen(config_url, timeout=1.) as response:
+                        payload = json.load(response)
+                    if isinstance(payload, dict) and isinstance(
+                            payload.get('result'), dict):
+                        configured = self._spoolman_configured_from_response(
+                            payload)
+                        try:
+                            reactor.register_async_callback(
+                                lambda eventtime, configured=configured:
+                                self._set_spoolman_config_state(
+                                    configured,
+                                    'configured' if configured else 'missing',
+                                    'detected through Moonraker server/config'))
+                        except Exception:
+                            pass
+                        return
+                except Exception:
+                    pass
+                if attempt < 29:
+                    retry_wait.wait(.5)
+            try:
+                reactor.register_async_callback(
+                    lambda eventtime: self._set_spoolman_config_state(
+                        False, 'unavailable', 'Moonraker server/config did not respond'))
+            except Exception:
+                pass
+
+        threading.Thread(target=probe, name='afc_pn532_spoolman_config',
+                         daemon=True).start()
 
     def _handle_ready(self):
         if self.afc is None:
@@ -545,8 +657,22 @@ class AFCPN532Manager:
             logger.info('[afc_pn532 %s] automatic post-prep scan attached', lane_name)
 
     def initialize_all(self):
+        ready = 0
         for reader in self.readers.values():
-            reader.initialize()
+            if reader.initialize():
+                ready += 1
+                message = ('[afc_pn532 %s] initialized rx_gain=%d dB firmware={%s}' %
+                           (reader.lane, reader.rx_gain,
+                            _firmware_summary(reader.firmware_version)))
+            else:
+                message = '[afc_pn532 %s] initialization failed: %s' % (
+                    reader.lane, reader.last_error or 'unknown error')
+            logger.info(message)
+            self._respond_info(None, message)
+        summary = ('[afc_pn532] startup initialization complete: %d/%d readers ready' %
+                   (ready, len(self.readers)))
+        logger.info(summary)
+        self._respond_info(None, summary)
 
     def _reader_from_gcmd(self, gcmd):
         lane = gcmd.get('LANE', None)
@@ -610,6 +736,11 @@ class AFCPN532Manager:
 
     def _dispatch_reader_read(self, gcmd, reader):
         """Read a UID first, then resolve Spoolman before reading tag memory."""
+        if (self.spoolman_lookup_requested
+                and self.spoolman_config_state == 'pending'):
+            self._respond_info(
+                gcmd, '[afc_pn532] Moonraker Spoolman config check is still pending; retry the read shortly')
+            return
         uid = reader.read_uid()
         if uid is None:
             self._respond_info(gcmd, '[afc_pn532 %s] no tag' % reader.lane)
@@ -819,6 +950,12 @@ class AFCPN532Manager:
         if not isinstance(metadata, dict):
             self._debug_report(reader, gcmd,
                                'AFC metadata apply skipped: no parsed fields')
+            return
+        if (getattr(self, 'spoolman_lookup_requested', False)
+                and getattr(self, 'spoolman_config_state', 'resolved') == 'pending'):
+            self._debug_report(
+                reader, gcmd,
+                'AFC metadata apply deferred: Moonraker Spoolman config check is pending')
             return
         afc = self.afc or self.printer.lookup_object('AFC', None)
         lane = getattr(afc, 'lanes', {}).get(reader.lane) if afc else None

@@ -20,6 +20,14 @@ Spoolman. Parsed fields are then written to the AFC lane using AFC's public
 commands. `spoolman_auto_create` has no effect while lookup is disabled. It is
 `False` by default because creating a database record is a persistent action.
 
+When `spoolman_lookup: True`, startup checks Moonraker's `server/config` for a
+configured `[spoolman]` section. If the section or its server URL is absent,
+lookup is forced off and the console reports that parsed fields will be
+applied directly to AFC. The check runs in a background worker so a Moonraker
+startup delay does not block Klipper. AFC's own Moonraker connection event can
+confirm the result. Reader initialization and this lookup status are reported
+to the web console regardless of the reader `debug` level.
+
 ## Direct AFC lane updates without Spoolman
 
 When direct mode is active, the add-on does not create a Spoolman record and

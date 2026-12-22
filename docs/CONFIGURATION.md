@@ -36,6 +36,13 @@ tags are also searched. `spoolman_auto_create` is off by default and must be
 enabled separately before an unmatched parsed tag can create a Spoolman
 vendor, filament, spool, and native UID link.
 
+When `spoolman_lookup: True`, startup checks Moonraker's `server/config` for a
+usable `[spoolman]` section. If none is configured, lookup is automatically
+disabled and the startup message explains that parsed fields will be applied
+directly to AFC. The check runs outside Klipper's reactor thread. If Moonraker
+is still starting, the add-on retries briefly. AFC's own Moonraker connection
+event can also confirm the final state.
+
 When direct AFC updates are enabled, the add-on maps available tag fields as
 follows. `color_hex` and `second_color_hex` use `SET_COLOR`, `material`,
 `density`, `diameter_mm`, and `spool_weight_g` use `SET_MATERIAL`, `weight_g`
@@ -72,6 +79,9 @@ tag-read phases to `klippy.log` and mirrors those summaries to the Fluidd or
 Mainsail console. Levels 2 through 4 keep diagnostics in `klippy.log`, with
 higher levels adding UART and PN532 protocol details. Level 0 suppresses
 optional diagnostics while errors and warnings remain logged.
+
+Reader startup initialization results and the Spoolman lookup state are always
+reported to the Fluidd/Mainsail console, regardless of `debug`.
 
 ## Virtual endstop mappings
 

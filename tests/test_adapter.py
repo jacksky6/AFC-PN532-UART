@@ -66,6 +66,71 @@ def test_init_and_status_report_cached_firmware_version():
                for call in gcmd.respond_info.call_args_list)
 
 
+def test_startup_initialization_always_reports_reader_results_to_console():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.gcode = MagicMock()
+    manager.readers = {
+        "lane1": SimpleNamespace(
+            lane="lane1", rx_gain=23, firmware_version={
+                "ic": 0x32, "version": 1, "revision": 6, "support": 7},
+            initialize=lambda: True, last_error=None),
+        "lane2": SimpleNamespace(
+            lane="lane2", rx_gain=38, firmware_version=None,
+            initialize=lambda: False, last_error="PN532 ACK timeout"),
+    }
+
+    manager.initialize_all()
+
+    messages = [call.args[0] for call in manager.gcode.respond_info.call_args_list]
+    assert any("lane1] initialized rx_gain=23 dB" in msg for msg in messages)
+    assert any("lane2] initialization failed: PN532 ACK timeout" in msg
+               for msg in messages)
+    assert any("startup initialization complete: 1/2 readers ready" in msg
+               for msg in messages)
+
+
+def test_spoolman_config_detection_requires_configured_server_url():
+    assert AFCPN532Manager._spoolman_configured_from_response({
+        "result": {"orig": {"spoolman": {"server": "http://spoolman:7912"}}}
+    })
+    assert not AFCPN532Manager._spoolman_configured_from_response({
+        "result": {"orig": {}}
+    })
+    assert not AFCPN532Manager._spoolman_configured_from_response({
+        "result": {"orig": {"spoolman": {"server": " "}}}
+    })
+
+
+def test_missing_spoolman_config_disables_requested_lookup_and_reports_console():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.spoolman_lookup_requested = True
+    manager.spoolman_lookup = False
+    manager.spoolman_config_state = "pending"
+    manager.gcode = MagicMock()
+
+    manager._set_spoolman_config_state(False, "missing", "test config")
+
+    assert manager.spoolman_lookup is False
+    assert manager.spoolman_config_state == "missing"
+    assert any("No usable [spoolman] section" in call.args[0]
+               for call in manager.gcode.respond_info.call_args_list)
+
+
+def test_detected_spoolman_config_enables_requested_lookup():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.spoolman_lookup_requested = True
+    manager.spoolman_lookup = False
+    manager.spoolman_config_state = "pending"
+    manager.gcode = MagicMock()
+
+    manager._set_spoolman_config_state(True, "configured")
+
+    assert manager.spoolman_lookup is True
+    assert manager.spoolman_config_state == "configured"
+    assert any("UID lookup is enabled" in call.args[0]
+               for call in manager.gcode.respond_info.call_args_list)
+
+
 def test_uid_normalization_accepts_common_separators():
     assert _uid_normalize("04:85-1f af") == "04851FAF"
 
