@@ -18,8 +18,10 @@ produces a valid UID. It is never discarded only because rich parsing failed.
 
 ## Optional dependencies
 
-The installer does not install extra Python packages. UID detection, Spoolman
-lookup, TigerTag and ordinary NDEF JSON reads work without either package.
+UID detection, Spoolman lookup, TigerTag and ordinary NDEF JSON reads work
+without either optional package. The installer checks for both and offers to
+install them in the Klipper virtual environment. Declining either package
+does not disable the add-on.
 
 - **OpenPrintTag** uses the built-in CBOR decoder when `cbor2` is absent.
   If Klipper already has `cbor2`, the parser uses it first. This applies to

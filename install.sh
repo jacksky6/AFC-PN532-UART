@@ -339,6 +339,77 @@ elif [ "$CONFIG_ACTION" = Upgrade ]; then
     success "Upgraded $CONFIG_TARGET to version $template_config_version"
 fi
 
+# Keep the virtualenv executable path intact. Resolving its symlink can
+# accidentally select the system interpreter.
+find_klipper_python() {
+    parent=$(dirname "$KLIPPER_DIR")
+    if [ -n "${KLIPPER_VENV:-}" ]; then
+        set -- "$KLIPPER_VENV"
+    else
+        set -- "$parent/klippy-env" "$parent/klipper-env" \
+            "$KLIPPER_DIR/venv" "$KLIPPER_DIR/.venv" \
+            "$HOME/klippy-env" "$HOME/klipper-env"
+    fi
+    for env_dir do
+        for exe in "$env_dir/bin/python" "$env_dir/bin/python3"; do
+            [ -x "$exe" ] || continue
+            if "$exe" -I -B -c 'import sys; sys.exit(sys.prefix == sys.base_prefix)' 2>/dev/null; then
+                printf '%s\n' "$exe"
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+has_tag_library() {
+    "$klipper_python" -I -B - "$1" 2>/dev/null <<'PY'
+import sys
+if sys.argv[1] == "cbor2":
+    from cbor2 import CBORDecoder
+else:
+    try:
+        from Cryptodome.Protocol.KDF import HKDF
+        from Cryptodome.Hash import SHA256
+        from Cryptodome.Cipher import AES
+    except ImportError:
+        from Crypto.Protocol.KDF import HKDF
+        from Crypto.Hash import SHA256
+        from Crypto.Cipher import AES
+PY
+}
+
+offer_tag_library() {
+    if has_tag_library "$1"; then
+        success "$1 support available."
+        return
+    fi
+    info "$2"
+    prompt "Install $1? [y/N]"
+    IFS= read -r answer || answer=
+    case "$answer" in
+        [yY]|[yY][eE][sS]) ;;
+        *) return 0 ;;
+    esac
+    if "$klipper_python" -I -m pip --require-virtualenv install --disable-pip-version-check --no-input "$1" &&
+        has_tag_library "$1"; then
+        success "$1 installed."
+        packages_changed=1
+    else
+        warning "Could not install $1 or verify its import. Continuing without it."
+    fi
+}
+
+packages_changed=0
+if klipper_python=$(find_klipper_python); then
+    section "Optional tag support"
+    info "Klipper Python: $klipper_python"
+    offer_tag_library pycryptodome "Bambu Lab and Creality tag data. UID lookup works without it."
+    offer_tag_library cbor2 "Extended OpenPrintTag CBOR support. A built-in decoder is included."
+else
+    warning "Skipping optional packages. Set KLIPPER_VENV to your Klipper virtual environment."
+fi
+
 if [ "$INSTALL_MODE" = Upgrade ]; then
     success "AFC-PN532-UART upgraded."
 elif [ "$INSTALL_MODE" = Install ]; then
@@ -347,7 +418,9 @@ elif [ "$INSTALL_MODE" = Install ]; then
         info "Edit $CONFIG_TARGET to match your MCU name and lane setup."
     fi
     info "Add '[include afc_pn532.cfg]' to printer.cfg if it is not already included."
-    info "Restart Klipper manually when the printer is idle."
 else
     success "AFC-PN532-UART is already up to date."
+fi
+if [ "$INSTALL_MODE" != Current ] || [ "$packages_changed" -eq 1 ]; then
+    info "Restart Klipper manually when the printer is idle."
 fi

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ class InstallerTests(unittest.TestCase):
         self.env = dict(os.environ, HOME=str(self.home), GIT_CONFIG_NOSYSTEM="1",
                         GIT_CONFIG_GLOBAL=os.devnull)
         self.env.pop("KLIPPER_DIR", None)
+        self.env.pop("KLIPPER_VENV", None)
         self.repo = self.home / "plugin checkout"
         self.source = self.repo / "klippy/extras"
         (self.source / "afc_pn532_impl").mkdir(parents=True)
@@ -54,6 +56,81 @@ class InstallerTests(unittest.TestCase):
         return subprocess.run(["sh", self.repo / "install.sh", *args], cwd=self.home,
                               env=self.env, input=answer, text=True, capture_output=True,
                               timeout=10)
+
+    def klipper_env(self, path=None):
+        # A real isolated interpreter with a local pip stand-in. No downloads.
+        path = path or self.home / "klippy-env"
+        venv.EnvBuilder(with_pip=False, symlinks=True).create(path)
+        lib = next((path / "lib").glob("python*/site-packages"))
+        self.pip_log = lib / "packages.log"
+        (lib / "pip.py").write_text("""
+import os
+from pathlib import Path
+import sys
+root = Path(__file__).parent
+package = sys.argv[-1]
+with (root / "packages.log").open("a") as log:
+    print(package, file=log)
+if os.environ.get("FAIL_INSTALL") == package:
+    sys.exit(1)
+if package == "cbor2":
+    (root / "cbor2.py").write_text("CBORDecoder = object")
+elif package == "pycryptodome":
+    for subdir, module, symbol in [("Protocol", "KDF", "HKDF"),
+                                   ("Hash", "SHA256", "SHA256"),
+                                   ("Cipher", "AES", "AES")]:
+        target = root / "Crypto" / subdir
+        target.mkdir(parents=True, exist_ok=True)
+        (target / (module + ".py")).write_text(symbol + " = object")
+else:
+    sys.exit(2)
+""")
+        return lib
+
+    def test_optional_packages_require_consent_and_can_be_added_later(self):
+        lib = self.klipper_env()
+        result = self.install("y\n\n\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Install pycryptodome", result.stdout)
+        self.assertIn("Install cbor2", result.stdout)
+        self.assertFalse(self.pip_log.exists())
+        self.assertTrue(self.afc_config.exists())
+        result = self.install("y\nn\n")
+        self.assertEqual(self.pip_log.read_text().splitlines(), ["pycryptodome"])
+        self.assertIn("Restart Klipper manually", result.stdout)
+        (lib / "Crypto").rename(lib / "Cryptodome")
+        result = self.install("yes\n")
+        self.assertIn("pycryptodome support available", result.stdout)
+        self.assertNotIn("Install pycryptodome", result.stdout)
+        self.assertEqual(self.pip_log.read_text().splitlines(), ["pycryptodome", "cbor2"])
+        result = self.install("")
+        self.assertNotIn("[y/N]", result.stdout)
+        self.assertNotIn("Restart Klipper manually", result.stdout)
+
+    def test_optional_install_failure_does_not_block_the_other_package(self):
+        path = self.home / "custom klipper env"
+        self.klipper_env(path)
+        self.env.update(KLIPPER_VENV=str(path), FAIL_INSTALL="pycryptodome")
+        result = self.install("y\ny\ny\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Could not install pycryptodome", result.stdout)
+        self.assertIn("cbor2 installed", result.stdout)
+        self.assertTrue(self.afc_config.exists())
+        result = self.install("")
+        self.assertIn("Install pycryptodome", result.stdout)
+        self.assertNotIn("Install cbor2", result.stdout)
+
+    def test_cancel_or_invalid_venv_never_installs_optional_packages(self):
+        self.klipper_env()
+        result = self.install("n\ny\ny\n")
+        self.assertNotIn("Install pycryptodome", result.stdout)
+        self.assertFalse(self.pip_log.exists())
+        self.env["KLIPPER_VENV"] = sys.base_prefix
+        result = self.install("y\ny\ny\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Skipping optional packages", result.stdout)
+        self.assertNotIn("Install pycryptodome", result.stdout)
+        self.assertFalse(self.pip_log.exists())
 
     def git(self, directory, *args):
         return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",

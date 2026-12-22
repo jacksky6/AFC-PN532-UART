@@ -58,6 +58,19 @@ installation, checks the AFC source directory when it can be identified, and
 reports the AFC version before offering to install. A missing module, broken
 link, or incomplete AFC source directory stops installation.
 
+## Optional tag libraries
+
+After the AFC-PN532-UART installation is accepted, the installer checks the
+Python virtual environment used by Klipper. It offers to install
+`pycryptodome` for encrypted Bambu Lab and Creality tag memory, and
+`cbor2` for additional OpenPrintTag CBOR compatibility. Each package is
+asked about separately and is never installed without an explicit `y`.
+
+The built-in parser still detects UIDs and handles the supported formats when
+these packages are absent. OpenPrintTag also has a built-in CBOR decoder.
+Declining an optional package does not cancel the add-on installation. The
+installer reports when the Klipper virtual environment cannot be identified.
+
 The first installation asks `Install AFC-PN532-UART now? [y/N]`. It creates or
 replaces extension symlinks and copies the default reader configuration when it
 is missing. When existing symlinks point to an older checkout, the installer
