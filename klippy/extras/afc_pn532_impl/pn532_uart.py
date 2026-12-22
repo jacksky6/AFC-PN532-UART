@@ -349,7 +349,7 @@ class PN532UARTDriver(_PN532Base):
             # and a log line per tick for the rest of the print.
             raise RuntimeError(
                 "[%s pn532/uart] %s went away (%s). Reconnect it and run "
-                "AFC_PN532_INIT to reopen."
+                "AFC_NFC_INIT to reopen."
                 % (self._name, self._port, self._fault_reason))
 
         # The factory shares this error wrapping deliberately: a test seam that
@@ -405,7 +405,7 @@ class PN532UARTDriver(_PN532Base):
         that error propagate verbatim.
         """
         # Clear a previous fault so a reconnected adapter can be picked up. This is
-        # the ONLY thing that clears the latch, which is what makes AFC_PN532_INIT
+        # the ONLY thing that clears the latch, which is what makes AFC_NFC_INIT
         # the documented recovery step rather than a per-tick retry.
         self._faulted = False
         if self._uart_transport is not None:
@@ -463,13 +463,13 @@ class PN532UARTDriver(_PN532Base):
         reporting the reader dead.
 
         Closing here plus the _faulted latch in _open() turns that into: one clear
-        message, then cheap failures, then a clean recovery on AFC_PN532_INIT (which
+        message, then cheap failures, then a clean recovery on AFC_NFC_INIT (which
         clears the latch) once the adapter is back.
         """
         self._faulted = True
         self._fault_reason = str(exc)
         logger.error("[%s %s] _on_io_error: %s failed on %s: %s - closing the port. "
-                  "Reconnect and run AFC_PN532_INIT to reopen.",
+                  "Reconnect and run AFC_NFC_INIT to reopen.",
                   self._name, self._transport_name, operation, self._port, exc)
         self.close()
         raise RuntimeError(
@@ -756,7 +756,7 @@ class PN532UARTDriver(_PN532Base):
     #   - init() returns early when low_level_debug is set, so _wake_pn532 never
     #     runs and the 0x55 burst is never sent. STEP=WAKEUP writes the transport-specific wake sequence
     #     instead. Send the burst by hand first:
-    #       AFC_PN532_RAW_WRITE DATA="55 55 00 00 00 00 00 00"
+    #       AFC_NFC_RAW_WRITE DATA="55 55 00 00 00 00 00 00"
     #   - low_level_raw_read returns bytes UNPARSED, including the chip's leading
     #     0x00 padding. The response pretty-printer auto-detects a framed response
     #     byte by testing whether the first three bytes are 00 00 FF, which two or

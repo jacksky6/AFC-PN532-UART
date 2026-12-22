@@ -1,3 +1,4 @@
+import re
 import sys
 from pathlib import Path
 
@@ -6,10 +7,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 from extras.afc_pn532 import (
     AFCPN532Manager,
     AFCPN532Reader,
+    CMD_INIT,
+    CMD_READ,
+    CMD_SCAN,
+    CMD_STATUS,
     _find_spool_matches,
     _metadata_spoolman_id,
     _uid_normalize,
 )
+
+
+def test_registered_gcode_names_are_safe_for_klipper_parser():
+    names = (CMD_INIT, CMD_READ, CMD_SCAN, CMD_STATUS)
+    assert names == (
+        "AFC_NFC_INIT", "AFC_NFC_READ", "AFC_NFC_SCAN", "AFC_NFC_STATUS")
+    command_pattern = re.compile(r"([A-Z_]+|[A-Z*])")
+
+    def parsed_command(line):
+        parts = command_pattern.split(line.upper())
+        return "".join(parts[:3]).strip()
+
+    assert all(parsed_command(name) == name for name in names)
+    assert parsed_command("AFC_PN532_INIT LANE=lane1") == "AFC_PN532"
 
 
 def test_uid_normalization_accepts_common_separators():

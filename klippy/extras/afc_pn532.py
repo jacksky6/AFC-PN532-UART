@@ -16,6 +16,10 @@ from .afc_pn532_impl import tag_parser
 
 MAX_SCAN_DISTANCE = 200.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
+CMD_INIT = 'AFC_NFC_INIT'
+CMD_READ = 'AFC_NFC_READ'
+CMD_STATUS = 'AFC_NFC_STATUS'
+CMD_SCAN = 'AFC_NFC_SCAN'
 
 
 def _mifare_usable(blocks, requested_sectors, allow_partial):
@@ -398,13 +402,13 @@ class AFCPN532Manager:
         self.default_tag_parsing = config.getboolean('tag_parsing', True)
         self.default_debug = config.getint('debug', 1, minval=0, maxval=4)
         self._register_pin_chip()
-        self.gcode.register_command('AFC_PN532_INIT', self.cmd_init,
+        self.gcode.register_command(CMD_INIT, self.cmd_init,
                                     desc='Initialize AFC PN532 UART readers')
-        self.gcode.register_command('AFC_PN532_READ', self.cmd_read,
+        self.gcode.register_command(CMD_READ, self.cmd_read,
                                     desc='Read one AFC PN532 UID and resolve Spoolman')
-        self.gcode.register_command('AFC_PN532_STATUS', self.cmd_status,
+        self.gcode.register_command(CMD_STATUS, self.cmd_status,
                                     desc='Show AFC PN532 UART reader status')
-        self.gcode.register_command('AFC_PN532_SCAN', self.cmd_scan,
+        self.gcode.register_command(CMD_SCAN, self.cmd_scan,
                                     desc='Move one AFC lane through its PN532 reader')
         self.printer.register_event_handler('klippy:connect', self._handle_connect)
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
