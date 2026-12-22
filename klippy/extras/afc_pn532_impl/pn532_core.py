@@ -145,6 +145,7 @@ class _PN532Base:
         # A fake clock whose sleep() advances the now() it reports makes those tests
         # free and their poll counts assertable.
         self._now            = time_fn if time_fn is not None else time.time
+        self.firmware_version = None
         self._exchange_active = False
         self._clear_current_card()
         self._probe_reset_state()   # Non-blocking presence probe (homing) state
@@ -682,6 +683,7 @@ class _PN532Base:
                 return None
         expected_uid = list(self.current_uid or [])
 
+        self.firmware_version = None
         for attempt in range(attempts):
             page_data = self.ntag_read_page(page)
             if page_data:
@@ -953,6 +955,7 @@ class _PN532Base:
                 self._transport_wake_preamble()
                 version = self.get_firmware_version()
                 if version is not None:
+                    self.firmware_version = dict(version)
                     logger.info(
                         "[%s %s] _wake_pn532: OK on attempt %d — "
                         "IC=0x%02X Ver=%d.%d",

@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 from extras.afc_pn532 import (
     AFCPN532Manager,
     AFCPN532Reader,
+    _firmware_summary,
     _find_spool_matches,
     _metadata_spoolman_id,
     _uid_normalize,
@@ -29,6 +30,37 @@ def test_registered_gcode_names_are_safe_for_klipper_parser():
 
     assert all(parsed_command(name + " LANE=lane1") == name for name in names)
     assert parsed_command("AFC_PN532_INIT LANE=lane1") == "AFC_PN532"
+
+
+def test_firmware_summary_includes_version_and_support_byte():
+    assert _firmware_summary({
+        "ic": 0x32, "version": 1, "revision": 6, "support": 0x07,
+    }) == "IC=0x32 Ver=1.6 Support=0x07"
+    assert _firmware_summary(None) == "version=unknown"
+
+
+def test_init_and_status_report_cached_firmware_version():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    version = {"ic": 0x32, "version": 1, "revision": 6, "support": 0x07}
+    reader = MagicMock()
+    reader.initialize.return_value = True
+    reader.firmware_version = version
+    reader.status.return_value = {
+        "lane": "lane1", "initialized": True, "present": False,
+        "uid": None, "rx_gain": 38, "firmware_version": version,
+        "error": None, "scan_distance": 0.,
+    }
+    manager.readers = {"lane1": reader}
+    gcmd = MagicMock()
+    gcmd.get.return_value = None
+
+    manager.cmd_init(gcmd)
+    assert any("IC=0x32 Ver=1.6 Support=0x07" in call.args[0]
+               for call in gcmd.respond_info.call_args_list)
+
+    manager.cmd_status(gcmd)
+    assert any("firmware={IC=0x32 Ver=1.6 Support=0x07}" in call.args[0]
+               for call in gcmd.respond_info.call_args_list)
 
 
 def test_uid_normalization_accepts_common_separators():

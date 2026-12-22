@@ -75,6 +75,10 @@ AFC lane assignment unchanged. If no UID match exists, a valid embedded
 `spool_id` or `spoolman_id` is accepted only after the referenced Spoolman
 record is confirmed to exist.
 
+Initialization queries `GetFirmwareVersion` as part of waking the PN532 and
+reports the IC, firmware version, and support byte. That response is cached
+for `RFID_HUB_STATUS`, so checking status does not send another version query.
+
 Supported tag metadata is also reported in the command response. Results from
 an older read are ignored, and a pending result is discarded if the tag is
 removed or the AFC lane's spool assignment changes before it returns.

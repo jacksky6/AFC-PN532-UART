@@ -122,6 +122,11 @@ def test_init_wakes_reader_and_configures_sam() -> None:
     fixture.driver.init()
 
     assert fixture.uart.commands[:2] == [0x02, 0x14]
+    assert fixture.uart.commands.count(0x02) == 1
+    assert fixture.driver.firmware_version == {
+        "ic": 0x32, "version": 1, "revision": 6, "support": 0x07,
+        "text": "v1.6 (IC: 0x32, Support: 0x07)",
+    }
 
 
 def test_gain_updates_type_a_profile_and_live_register() -> None:

@@ -40,6 +40,14 @@ def _validate_rx_gain(config, value):
     return value
 
 
+def _firmware_summary(version):
+    if not isinstance(version, dict):
+        return 'version=unknown'
+    return 'IC=0x%02X Ver=%d.%d Support=0x%02X' % (
+        version['ic'], version['version'], version['revision'],
+        version['support'])
+
+
 class AFCPN532Error(Exception):
     pass
 
@@ -210,6 +218,7 @@ class AFCPN532Reader:
         self.initialized = False
         self.last_uid = None
         self.last_error = None
+        self.firmware_version = None
         self._probe_active = False
 
         self.uart_mcu = config.get('uart_mcu', '').strip()
@@ -243,8 +252,10 @@ class AFCPN532Reader:
         self.reactor.pause(self.reactor.monotonic() + seconds)
 
     def initialize(self):
+        self.firmware_version = None
         try:
             self.driver.init()
+            self.firmware_version = self.driver.firmware_version
             if not self.driver.set_rx_gain(self.rx_gain):
                 raise AFCPN532Error('unable to set rx_gain=%d dB' % self.rx_gain)
             self.initialized = True
@@ -373,6 +384,7 @@ class AFCPN532Reader:
             'lane': self.lane, 'port': self.transport.port_name,
             'initialized': self.initialized, 'present': self.present,
             'uid': self.last_uid, 'rx_gain': self.rx_gain,
+            'firmware_version': self.firmware_version,
             'error': self.last_error, 'scan_distance': self.scan_distance,
         }
 
@@ -466,6 +478,9 @@ class AFCPN532Manager:
             if not reader.initialize():
                 raise gcmd.error('%s initialization failed: %s' %
                                  (reader.lane, reader.last_error))
+            gcmd.respond_info('[afc_pn532 %s] %s' %
+                              (reader.lane,
+                               _firmware_summary(reader.firmware_version)))
         gcmd.respond_info('AFC PN532 readers initialized')
 
     def cmd_read(self, gcmd):
@@ -556,10 +571,12 @@ class AFCPN532Manager:
     def cmd_status(self, gcmd):
         for reader in self.readers.values():
             status = reader.status()
-            gcmd.respond_info('[afc_pn532 %s] initialized=%s present=%s UID=%s gain=%s error=%s'
+            gcmd.respond_info('[afc_pn532 %s] initialized=%s present=%s UID=%s gain=%s firmware={%s} error=%s'
                               % (status['lane'], status['initialized'],
                                  status['present'], status['uid'] or '-',
-                                 status['rx_gain'], status['error'] or '-'))
+                                 status['rx_gain'],
+                                 _firmware_summary(status['firmware_version']),
+                                 status['error'] or '-'))
 
     def lookup_spool(self, reader, uid, metadata=None):
         afc = self.afc or self.printer.lookup_object('AFC', None)
