@@ -67,5 +67,9 @@ plugin cannot measure slip, slack, or the merge position. It does not use
   position before continuing. The plugin cannot infer a safe return from an
   unknown position.
 
-For a stationary test, use `RFID_HUB_READ LANE=lane1`. There is no manual
-motion command. See [configuration](CONFIGURATION.md) for lane mappings.
+For a stationary test, use `RFID_HUB_READ LANE=lane1`. To explicitly run the
+bounded motion scan after the stationary read, use
+`RFID_HUB_READ LANE=lane1 SCAN=1`. This manual mode bypasses only the automatic
+`prep_active` callback requirement. Hub occupancy, lane state, endstop, motion,
+and return checks remain enabled. See [configuration](CONFIGURATION.md) for
+lane mappings.

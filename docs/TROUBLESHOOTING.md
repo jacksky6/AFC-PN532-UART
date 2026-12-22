@@ -18,10 +18,12 @@ is not overwritten by the installer.
 RFID_HUB_INIT LANE=lane1
 RFID_HUB_STATUS
 RFID_HUB_READ LANE=lane1
+RFID_HUB_READ LANE=lane1 SCAN=1
 ```
 
-`RFID_HUB_READ` never moves filament. With `debug: 1`, the console shows the
-high-level UID, Spoolman lookup, and deep tag-read phases. Use Klipper's log at
+`RFID_HUB_READ` never moves filament unless `SCAN=1` is supplied. With
+`debug: 1`, the console shows the high-level UID, Spoolman lookup, and deep
+tag-read phases. Use Klipper's log at
 `debug: 3` or `4` for bridge frames, PN532 acknowledgements, and target details.
 Check the
 configured `rx_gain` against the supported values `18, 23, 33, 38, 43, 48`.

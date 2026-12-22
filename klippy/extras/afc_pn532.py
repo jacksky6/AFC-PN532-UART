@@ -9,7 +9,7 @@ import json
 import math
 import re
 import threading
-from urllib.parse import quote, urlencode, urljoin
+from urllib.parse import quote, urljoin
 from urllib.request import Request, urlopen
 
 from .afc_pn532_impl.pn532_uart import PN532UARTDriver
@@ -18,6 +18,7 @@ from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
 DEFAULT_SCAN_DISTANCE = 700.0
+PROBE_POLL_INTERVAL = 0.020
 STARTUP_CONSOLE_DELAY = 2.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
@@ -462,8 +463,9 @@ class AFCPN532Manager:
             'pending' if self.spoolman_lookup_requested else 'disabled')
         self.spoolman_auto_create = config.getboolean('spoolman_auto_create', False)
         self.auto_scan = config.getboolean('auto_scan', True)
-        self.probe_poll_interval = config.getfloat('probe_poll_interval', .02,
-                                                   above=0.)
+        # Match Happy Hare's non-blocking NFC homing poll interval. This is an
+        # internal scheduling value for the single supported PN532 UART path.
+        self.probe_poll_interval = PROBE_POLL_INTERVAL
         self.spoolman_rfid_key = config.get('spoolman_rfid_key', 'rfid')
         self.default_rx_gain = _validate_rx_gain(
             config, config.getint('rx_gain', 38))
@@ -731,7 +733,11 @@ class AFCPN532Manager:
 
     def cmd_read(self, gcmd):
         reader = self._reader_from_gcmd(gcmd)
-        self._dispatch_reader_read(gcmd, reader)
+        scan = gcmd.get_int('SCAN', 0, minval=0, maxval=1)
+        if scan:
+            self._manual_scan(gcmd, reader)
+        else:
+            self._dispatch_reader_read(gcmd, reader)
 
     def _respond_info(self, gcmd, message):
         try:
@@ -783,6 +789,36 @@ class AFCPN532Manager:
         self._report_tag_metadata(gcmd, reader, metadata)
         if not self.spoolman_lookup:
             self._apply_tag_to_afc(reader, gcmd, metadata)
+
+    def _manual_scan(self, gcmd, reader):
+        """Run the bounded scan explicitly without requiring AFC prep_active.
+
+        This is a deliberate test command.  It uses the same _auto_scan path as
+        the post-prep hook, so the stationary read, Hub occupancy check, lane
+        state checks, virtual-endstop validation, motion limits, and return
+        handling remain identical.  SCAN=1 bypasses only the requirement that
+        the command came from AFC's active prep callback.
+        """
+        afc = self.afc or self.printer.lookup_object('AFC', None)
+        lane = getattr(afc, 'lanes', {}).get(reader.lane) if afc else None
+        if lane is None:
+            raise gcmd.error('AFC lane %s is not available' % reader.lane)
+        self.afc = afc
+        if not reader.initialized:
+            raise gcmd.error('%s reader is not initialized' % reader.lane)
+        if self.spoolman_lookup_requested and self.spoolman_config_state == 'pending':
+            self._respond_info(
+                gcmd, '[afc_pn532] Moonraker Spoolman config check is still pending; retry the scan shortly')
+            return
+        if (self.afc.function.is_printing(check_movement=True)
+                or self.afc.function.is_paused()):
+            raise gcmd.error('manual PN532 scan requires an idle, unpaused printer')
+        mutex = self.gcode.get_mutex()
+        if mutex.test():
+            raise gcmd.error('manual PN532 scan is blocked by another motion operation')
+        self._respond_info(gcmd, '[afc_pn532 %s] manual scan started' % reader.lane)
+        with mutex:
+            self._auto_scan(reader, lane, gcmd)
 
     def cmd_post_prep(self, gcmd):
         lane_name = gcmd.get('LANE', None)

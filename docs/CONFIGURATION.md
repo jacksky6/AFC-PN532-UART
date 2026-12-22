@@ -24,7 +24,9 @@ Put shared reader settings in `[afc_pn532]`. They apply to every lane and can
 be overridden in an individual `[afc_pn532 <lane>]` section. Lane sections
 normally only need `uart_mcu` and `uart_channel`.
 
-`probe_poll_interval` sets the virtual-endstop polling interval in seconds.
+The PN532 virtual endstop uses a fixed 20 ms non-blocking poll interval, matching
+Happy Hare's PN532 homing path. It is kept internal because this add-on supports
+one reader implementation and does not need a user tuning option.
 `spoolman_lookup` enables UID-first lookup and automatic lane assignment when
 a unique Spoolman match is found. With it enabled, a unique UID match skips
 rich tag parsing. A miss falls back to the parser. Set `spoolman_lookup: False`
@@ -113,13 +115,14 @@ position.
 ```text
 RFID_HUB_INIT [LANE=<lane>]
 RFID_HUB_READ LANE=<lane>
+RFID_HUB_READ LANE=<lane> SCAN=1
 RFID_HUB_STATUS
 ```
 
 The add-on registers only `RFID_HUB_*` commands to keep AFC's command names
 available. Keep the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
 
-`RFID_HUB_READ` performs a stationary UID read. When Spoolman lookup is
+`RFID_HUB_READ` performs a stationary UID read by default. When Spoolman lookup is
 enabled, the UID is resolved through the Moonraker Spoolman proxy in a
 background worker. Matching checks Spoolman's native tag list and legacy
 extra fields, including Happy Hare's `rfid_tag` field and the configured
@@ -142,10 +145,17 @@ apply parsed metadata immediately through AFC's public lane commands. The
 commands are logged individually. A command failure is logged and does not
 discard the UID or stop the rest of the available metadata from being applied.
 
-`RFID_HUB_READ LANE=<lane>` is the manual stationary read test. Automatic reads
-are attached to AFC's successful post-prep hook. The add-on chains the lane's
-existing `post_prep_macro` before its scan and does not require users to edit
-that macro. Set `auto_scan: False` to leave AFC's hook and lane position alone.
+`RFID_HUB_READ LANE=<lane>` is the manual stationary read test. Add `SCAN=1`
+to run the same bounded motion scan used by the automatic post-prep path after
+the stationary read misses. This explicit command does not require AFC's
+`prep_active` callback, but it still requires an idle printer, a triggered
+lane prep/load state, an untriggered physical Hub switch, a registered PN532
+endstop, and a safe return path. It does not bypass any of those checks.
+Automatic reads are attached to AFC's successful post-prep hook. The add-on
+chains the lane's existing `post_prep_macro` before its scan and does not
+require users to edit that macro. Set `auto_scan: False` to leave AFC's hook
+and lane position alone. `SCAN=1` is intended for remote testing and can move
+filament by up to the configured `scan_distance`.
 
 ## Spoolman behavior
 

@@ -600,6 +600,50 @@ def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():
     lane.home_to.assert_called_once()
 
 
+def test_read_scan_parameter_runs_manual_bounded_scan():
+    manager, lane, reader = _scan_setup()
+    manager.spoolman_lookup_requested = False
+    manager._auto_scan = MagicMock()
+    gcmd = MagicMock()
+    gcmd.get.side_effect = lambda name, default=None: (
+        'lane1' if name == 'LANE' else default)
+    gcmd.get_int.return_value = 1
+
+    manager.cmd_read(gcmd)
+
+    manager._auto_scan.assert_called_once_with(reader, lane, gcmd)
+    gcmd.get_int.assert_called_once_with('SCAN', 0, minval=0, maxval=1)
+
+
+def test_read_without_scan_parameter_keeps_stationary_path():
+    manager, lane, reader = _scan_setup()
+    manager._dispatch_reader_read = MagicMock()
+    gcmd = MagicMock()
+    gcmd.get.side_effect = lambda name, default=None: (
+        'lane1' if name == 'LANE' else default)
+    gcmd.get_int.return_value = 0
+
+    manager.cmd_read(gcmd)
+
+    manager._dispatch_reader_read.assert_called_once_with(gcmd, reader)
+    manager._auto_scan = MagicMock()
+    manager._auto_scan.assert_not_called()
+
+
+def test_manual_scan_keeps_hub_and_lane_guards():
+    manager, lane, reader = _scan_setup()
+    manager.spoolman_lookup_requested = False
+    lane.hub_obj.state = True
+    gcmd = MagicMock()
+    gcmd.get.side_effect = lambda name, default=None: (
+        'lane1' if name == 'LANE' else default)
+    gcmd.get_int.return_value = 1
+
+    manager.cmd_read(gcmd)
+
+    lane.home_to.assert_not_called()
+
+
 def test_automatic_prep_scan_uses_stationary_tag_without_moving_lane():
     manager, lane, reader = _scan_setup(replies=[("ABCD", None)])
     reader.read_uid.return_value = "ABCD"
