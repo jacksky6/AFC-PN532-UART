@@ -520,7 +520,7 @@ def test_debug_level_one_mirrors_summary_to_console_but_level_two_does_not():
     assert gcmd.respond_info.call_count == 1
 
 
-def test_spoolman_auto_create_links_uid_to_new_spool():
+def test_spoolman_auto_create_links_uid_to_new_spool_without_color_in_name():
     manager = _spool_lookup_manager()
     moonraker = _FakeMoonraker([
         [], {"id": 5}, [], {"id": 7}, {"id": 9}, {"uid": "ABCD"}
@@ -531,6 +531,9 @@ def test_spoolman_auto_create_links_uid_to_new_spool():
     })
     assert spool == {"id": 9}
     assert len(moonraker.requests) == 6
+    create_payload = json.loads(moonraker.requests[3].data.decode())
+    assert create_payload["body"]["name"] == "TestCo PLA"
+    assert create_payload["body"]["color_hex"] == "FF0000"
     request = moonraker.requests[-1]
     assert request.get_header("Content-type") == "application/json"
     payload = json.loads(request.data.decode())

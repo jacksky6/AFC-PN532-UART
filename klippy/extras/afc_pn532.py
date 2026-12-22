@@ -1336,8 +1336,7 @@ class AFCPN532Manager:
                     and (not color or str(filament.get('color_hex', '')).upper() == color)):
                 return filament.get('id')
         body = {
-            'name': '%s %s%s' % (brand, material,
-                                 (' #' + color) if color else ''),
+            'name': '%s %s' % (brand, material),
             'vendor_id': int(vendor_id), 'material': material,
             'density': float(metadata.get('density', 1.24) or 1.24),
             'diameter': float(metadata.get('diameter_mm', 1.75) or 1.75),
