@@ -18,6 +18,7 @@ from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
 DEFAULT_SCAN_DISTANCE = 700.0
+STARTUP_CONSOLE_DELAY = 2.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
@@ -452,6 +453,7 @@ class AFCPN532Manager:
         self._pending_scans = {}
         self._startup_console_messages = []
         self._startup_console_reported = False
+        self._startup_console_timer = None
         self.afc = None
         self.spoolman_lookup_requested = config.getboolean(
             'spoolman_lookup', True)
@@ -623,7 +625,10 @@ class AFCPN532Manager:
         if self.afc is None:
             self.afc = self.printer.lookup_object('AFC', None)
         self._install_post_prep_hooks()
-        self._flush_startup_console_messages()
+        if not self._startup_console_reported and self._startup_console_timer is None:
+            self._startup_console_timer = self.reactor.register_timer(
+                self._flush_startup_console_messages,
+                self.reactor.monotonic() + STARTUP_CONSOLE_DELAY)
 
     def _startup_info(self, message):
         """Buffer boot messages until Klippy is ready to publish G-code output."""
@@ -632,14 +637,16 @@ class AFCPN532Manager:
         else:
             self._startup_console_messages.append(message)
 
-    def _flush_startup_console_messages(self):
+    def _flush_startup_console_messages(self, eventtime):
+        self._startup_console_timer = None
         if self._startup_console_reported:
-            return
+            return self.reactor.NEVER
         self._startup_console_reported = True
         messages = self._startup_console_messages
         self._startup_console_messages = []
         for message in messages:
             self._respond_info(None, message)
+        return self.reactor.NEVER
 
     def _install_post_prep_hooks(self):
         """Chain the existing lane macro into the automatic post-prep scan."""
