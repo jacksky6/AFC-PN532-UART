@@ -336,12 +336,19 @@ def test_reader_can_disable_rich_read_and_keep_uid():
     assert reader.driver.released == ["afc_uid_read_complete"]
 
 
-def test_reader_logs_deep_read_phase_and_empty_result(caplog):
+def test_reader_logs_deep_read_phase_and_empty_result():
     reader = _reader_for_tag(None)
-    caplog.set_level(logging.INFO, logger="klippy")
+    records = []
+    capture = logging.Handler()
+    capture.emit = records.append
+    afc_logger = logging.getLogger("afc_pn532")
+    afc_logger.addHandler(capture)
 
-    assert reader.read_tag() == (None, None)
-    messages = [record.getMessage() for record in caplog.records]
+    try:
+        assert reader.read_tag() == (None, None)
+    finally:
+        afc_logger.removeHandler(capture)
+    messages = [record.getMessage() for record in records]
     assert any("deep tag read started" in message for message in messages)
     assert any("deep tag read result=no target" in message
                for message in messages)

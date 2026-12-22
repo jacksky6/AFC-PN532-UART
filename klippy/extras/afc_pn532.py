@@ -14,7 +14,7 @@ from urllib.request import Request, urlopen
 
 from .afc_pn532_impl.pn532_uart import PN532UARTDriver
 from .afc_pn532_impl.transport import MCUUARTTransport
-from .afc_pn532_impl.log import logger
+from .afc_pn532_impl.log import configure_logger, logger
 from .afc_pn532_impl import tag_parser
 
 DEFAULT_SCAN_DISTANCE = 700.0
@@ -449,6 +449,7 @@ class AFCPN532Manager:
     def __init__(self, config):
         self.config = config
         self.printer = config.get_printer()
+        configure_logger(self.printer)
         self.reactor = self.printer.get_reactor()
         self.gcode = self.printer.lookup_object('gcode')
         self.readers = OrderedDict()

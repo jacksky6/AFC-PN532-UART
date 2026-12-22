@@ -90,6 +90,11 @@ and adds PN532 probe and protocol diagnostics. Level 4 includes levels 1 through
 Only selected level-1 summaries are mirrored to the web console. Normal command
 responses may still appear there at any level.
 
+The adapter writes its own asynchronous log beside Klipper's configured log
+file. The file is named `afc_pn532.log`, rolls over at 10 MB, and keeps one
+backup as `afc_pn532.log.1`. Adapter and PN532 driver records do not propagate
+into `klippy.log`. G-code responses sent to the web console remain separate.
+
 Reader startup initialization results are buffered while the MCU connection is
 being established, then reported shortly after Klippy reaches ready so
 Moonraker can forward them to the Fluidd/Mainsail console. The Spoolman lookup
