@@ -450,6 +450,8 @@ class AFCPN532Manager:
         self._lookup_generation = {}
         self._post_prep_macros = {}
         self._pending_scans = {}
+        self._startup_console_messages = []
+        self._startup_console_reported = False
         self.afc = None
         self.spoolman_lookup_requested = config.getboolean(
             'spoolman_lookup', True)
@@ -511,14 +513,14 @@ class AFCPN532Manager:
             message = ('[afc_pn532] spoolman_lookup is False in [afc_pn532]; '
                        'direct AFC metadata updates are enabled')
             logger.info(message)
-            self._respond_info(None, message)
+            self._startup_info(message)
         elif self.afc is None:
             self._set_spoolman_config_state(
                 False, 'unavailable',
                 'AFC is unavailable; Spoolman lookup is disabled')
         else:
-            self._respond_info(
-                None, '[afc_pn532] checking Moonraker config for [spoolman]')
+            self._startup_info(
+                '[afc_pn532] checking Moonraker config for [spoolman]')
             self._start_spoolman_config_check()
 
     @staticmethod
@@ -560,7 +562,7 @@ class AFCPN532Manager:
         if detail:
             message += ' (%s)' % detail
         logger.info('[afc_pn532] %s', message)
-        self._respond_info(None, '[afc_pn532] ' + message)
+        self._startup_info('[afc_pn532] ' + message)
 
     def _handle_afc_moonraker_connect(self):
         """Use AFC's authoritative Moonraker configuration check when available."""
@@ -621,6 +623,23 @@ class AFCPN532Manager:
         if self.afc is None:
             self.afc = self.printer.lookup_object('AFC', None)
         self._install_post_prep_hooks()
+        self._flush_startup_console_messages()
+
+    def _startup_info(self, message):
+        """Buffer boot messages until Klippy is ready to publish G-code output."""
+        if self._startup_console_reported:
+            self._respond_info(None, message)
+        else:
+            self._startup_console_messages.append(message)
+
+    def _flush_startup_console_messages(self):
+        if self._startup_console_reported:
+            return
+        self._startup_console_reported = True
+        messages = self._startup_console_messages
+        self._startup_console_messages = []
+        for message in messages:
+            self._respond_info(None, message)
 
     def _install_post_prep_hooks(self):
         """Chain the existing lane macro into the automatic post-prep scan."""
@@ -670,11 +689,11 @@ class AFCPN532Manager:
                 message = '[afc_pn532 %s] initialization failed: %s' % (
                     reader.lane, reader.last_error or 'unknown error')
             logger.info(message)
-            self._respond_info(None, message)
+            self._startup_info(message)
         summary = ('[afc_pn532] startup initialization complete: %d/%d readers ready' %
                    (ready, len(self.readers)))
         logger.info(summary)
-        self._respond_info(None, summary)
+        self._startup_info(summary)
 
     def _reader_from_gcmd(self, gcmd):
         lane = gcmd.get('LANE', None)

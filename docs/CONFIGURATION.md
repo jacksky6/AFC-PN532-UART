@@ -81,8 +81,10 @@ Mainsail console. Levels 2 through 4 keep diagnostics in `klippy.log`, with
 higher levels adding UART and PN532 protocol details. Level 0 suppresses
 optional diagnostics while errors and warnings remain logged.
 
-Reader startup initialization results and the Spoolman lookup state are always
-reported to the Fluidd/Mainsail console, regardless of `debug`.
+Reader startup initialization results are buffered while the MCU connection is
+being established, then reported after Klippy reaches ready so Moonraker can
+forward them to the Fluidd/Mainsail console. The Spoolman lookup state is also
+reported there, regardless of `debug`.
 
 ## Virtual endstop mappings
 

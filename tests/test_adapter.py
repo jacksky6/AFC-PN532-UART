@@ -67,9 +67,13 @@ def test_init_and_status_report_cached_firmware_version():
                for call in gcmd.respond_info.call_args_list)
 
 
-def test_startup_initialization_always_reports_reader_results_to_console():
+def test_startup_initialization_is_buffered_until_klippy_ready():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
     manager.gcode = MagicMock()
+    manager.afc = object()
+    manager._install_post_prep_hooks = MagicMock()
+    manager._startup_console_messages = []
+    manager._startup_console_reported = False
     manager.readers = {
         "lane1": SimpleNamespace(
             lane="lane1", rx_gain=23, firmware_version={
@@ -81,6 +85,9 @@ def test_startup_initialization_always_reports_reader_results_to_console():
     }
 
     manager.initialize_all()
+    manager.gcode.respond_info.assert_not_called()
+    manager._handle_ready()
+    manager._install_post_prep_hooks.assert_called_once()
 
     messages = [call.args[0] for call in manager.gcode.respond_info.call_args_list]
     assert any("lane1] initialized rx_gain=23 dB" in msg for msg in messages)
@@ -108,11 +115,15 @@ def test_missing_spoolman_config_disables_requested_lookup_and_reports_console()
     manager.spoolman_lookup = False
     manager.spoolman_config_state = "pending"
     manager.gcode = MagicMock()
+    manager._startup_console_messages = []
+    manager._startup_console_reported = False
 
     manager._set_spoolman_config_state(False, "missing", "test config")
 
     assert manager.spoolman_lookup is False
     assert manager.spoolman_config_state == "missing"
+    manager.gcode.respond_info.assert_not_called()
+    manager._flush_startup_console_messages()
     assert any("No usable [spoolman] section" in call.args[0]
                for call in manager.gcode.respond_info.call_args_list)
 
@@ -123,6 +134,8 @@ def test_detected_spoolman_config_enables_requested_lookup():
     manager.spoolman_lookup = False
     manager.spoolman_config_state = "pending"
     manager.gcode = MagicMock()
+    manager._startup_console_messages = []
+    manager._startup_console_reported = True
 
     manager._set_spoolman_config_state(True, "configured")
 
@@ -138,6 +151,8 @@ def test_afc_moonraker_result_can_resolve_an_earlier_probe_timeout():
     manager.spoolman_lookup = False
     manager.spoolman_config_state = "unavailable"
     manager.gcode = MagicMock()
+    manager._startup_console_messages = []
+    manager._startup_console_reported = True
     manager.afc = SimpleNamespace(spoolman="http://spoolman:7912")
     manager.printer = MagicMock()
     manager.printer.lookup_object.return_value = manager.afc
