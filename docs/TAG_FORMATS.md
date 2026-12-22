@@ -18,12 +18,16 @@ produces a valid UID. It is never discarded only because rich parsing failed.
 
 ## Optional dependencies
 
-- `pycryptodome` enables encrypted Bambu and Creality memory reads.
-- `cbor2` enables OpenPrintTag CBOR payload decoding.
+The installer does not install extra Python packages. UID detection, Spoolman
+lookup, TigerTag and ordinary NDEF JSON reads work without either package.
 
-Without either package, the reader continues with UID detection and the other
-formats. Install optional packages in the Klipper virtual environment when the
-matching tag family is needed.
+- **OpenPrintTag** uses the built-in CBOR decoder when `cbor2` is absent.
+  If Klipper already has `cbor2`, the parser uses it first. This applies to
+  NDEF data on a readable Type A tag. It does not add SLIX2 support.
+- **Bambu Lab and Creality** need an optional Python crypto library for their
+  protected data. The parser accepts either `pycryptodomex` or `pycryptodome`
+  in Klipper's Python environment. If neither is available, the parser logs
+  that these features are disabled. UID lookup still works.
 
 ## Read order
 

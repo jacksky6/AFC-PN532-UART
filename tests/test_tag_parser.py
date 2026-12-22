@@ -20,6 +20,7 @@ import logging
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy" / "extras"))
 from afc_pn532_impl import tag_parser  # noqa: E402
@@ -115,6 +116,17 @@ class TestNdefPlumbing(TagParserTestCase):
         info = self.parse(raw)
         self.assertIsNotNone(info, 'the UTF-16 status bit was not honoured')
         self.assertEqual(info['material'], 'PETG')
+
+
+class TestOpenPrintTag(TagParserTestCase):
+    def test_builtin_cbor_decoder_without_cbor2(self):
+        # A legacy OpenPrintTag CBOR map containing {"material": "PLA"}.
+        payload = b'\xa1\x68material\x63PLA'
+        raw = ndef_tlv(mime_record('application/vnd.openprinttag', payload))
+        with patch.dict(sys.modules, {'cbor2': None}):
+            info = self.parse(raw)
+        self.assertEqual(info['tag_format'], 'openprinttag')
+        self.assertEqual(info['material'], 'PLA')
 
 
 class TestOpenSpool(TagParserTestCase):

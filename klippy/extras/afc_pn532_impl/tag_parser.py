@@ -50,7 +50,7 @@ Optional dependencies
 - pycryptodome (``pip3 install pycryptodome``) — required for Bambu Lab tag
   key derivation via HKDF-SHA256.  Without it, Bambu tag detection still works
   but parse_tag() returns an error dict (not a full filament dict) for Bambu tags.
-- cbor2 (``pip3 install cbor2``) — required for OpenPrintTag CBOR payloads.
+- cbor2 is optional. OpenPrintTag uses the built-in decoder when it is absent.
 
 Bambu Lab tag authentication — how it works
 --------------------------------------------

@@ -43,8 +43,8 @@ keeps the configured gain.
 NDEF/NTAG and MIFARE Classic tags, including TigerTag, OpenSpool, OpenTag3D,
 OpenPrintTag, Bambu, QIDI, and Creality formats. It also accepts a positive
 `spool_id` or `spoolman_id` in NDEF JSON. A rich-read or parser failure does not
-discard the UID. `pycryptodome` is optional and is needed for the encrypted
-Bambu and Creality formats. `cbor2` is optional for OpenPrintTag CBOR payloads.
+discard the UID. See [optional dependencies](TAG_FORMATS.md#optional-dependencies)
+for the built-in CBOR decoder and the formats that need an extra library.
 This add-on does not support PrusaTag/SLIX2.
 
 `auto_scan` defaults to `True`. After AFC successfully prepares a lane, the
