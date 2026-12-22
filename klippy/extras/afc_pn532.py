@@ -735,9 +735,10 @@ class AFCPN532Manager:
         if metadata is None and not self.spoolman_lookup:
             self._debug_report(reader, gcmd,
                                'deep tag read started (Spoolman lookup disabled)')
-            metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
+            parsed_uid, metadata = reader.read_tag(
+                parse_metadata=reader.tag_parsing)
             self._debug_report(reader, gcmd,
-                               self._deep_read_result(uid, metadata))
+                               self._deep_read_result(parsed_uid, metadata))
         self._respond_info(gcmd, '[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         self._report_tag_metadata(gcmd, reader, metadata)
         if self.spoolman_lookup:
@@ -746,9 +747,10 @@ class AFCPN532Manager:
             if not queued and metadata is None:
                 self._debug_report(reader, gcmd,
                                    'deep tag read started (Spoolman unavailable)')
-                metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
+                parsed_uid, metadata = reader.read_tag(
+                    parse_metadata=reader.tag_parsing)
                 self._debug_report(reader, gcmd,
-                                   self._deep_read_result(uid, metadata))
+                                   self._deep_read_result(parsed_uid, metadata))
                 self._report_tag_metadata(gcmd, reader, metadata)
             elif queued:
                 self._debug_report(reader, gcmd,
