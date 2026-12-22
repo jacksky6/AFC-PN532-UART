@@ -220,6 +220,10 @@ else:
         self.assertIn("[mcu rfid]", config_text)
         self.assertIn("canbus_uuid: <RFID-UART-HUB CAN UUID>", config_text)
         self.assertIn("canbus_interface: can0", config_text)
+        self.assertIn("scan_distance: 700", config_text)
+        self.assertEqual(config_text.count("load_to_hub: False"), 4)
+        self.assertIn(
+            "#serial: /dev/serial/by-id/<RFID-UART-HUB USB serial>", config_text)
 
     def test_missing_config_with_current_links_requires_confirmation(self):
         for name in ("afc_pn532.py", "afc_pn532_impl"):
@@ -237,7 +241,7 @@ else:
 
     def test_existing_config_is_preserved_on_reinstall(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        current = "# AFC-PN532-UART config-version: 5\n# User configuration\ncustom: value\n"
+        current = "# AFC-PN532-UART config-version: 6\n# User configuration\ncustom: value\n"
         self.afc_config.write_text(current)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -246,7 +250,7 @@ else:
 
     def test_current_install_is_quiet_and_does_not_repeat_setup_instructions(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        self.afc_config.write_text("# AFC-PN532-UART config-version: 5\n")
+        self.afc_config.write_text("# AFC-PN532-UART config-version: 6\n")
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             (self.extras / name).symlink_to(self.source / name)
         result = self.install("")
@@ -285,7 +289,7 @@ else:
 
     def test_newer_config_is_preserved_without_upgrade_prompt(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        newer = "# AFC-PN532-UART config-version: 6\n# Keep newer settings\n"
+        newer = "# AFC-PN532-UART config-version: 7\n# Keep newer settings\n"
         self.afc_config.write_text(newer)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 from extras.afc_pn532 import (
     AFCPN532Manager,
     AFCPN532Reader,
+    MAX_SCAN_DISTANCE,
     _firmware_summary,
     _find_spool_matches,
     _metadata_spoolman_id,
@@ -640,12 +641,18 @@ def test_zero_distance_keeps_stationary_read_but_prevents_motion():
     lane.home_to.assert_not_called()
 
 
-def test_forward_scan_uses_configured_limit_and_hard_400mm_cap():
+def test_forward_scan_uses_configured_limit_and_hard_700mm_cap():
     manager, lane, reader = _scan_setup()
     reader.scan_distance = 120.
     assert manager._scan_travel(lane, reader) == 120.
-    reader.scan_distance = 400.
-    assert manager._scan_travel(lane, reader) == 400.
+    reader.scan_distance = 700.
+    assert manager._scan_travel(lane, reader) == 700.
+    reader.scan_distance = 850.
+    assert manager._scan_travel(lane, reader) == 700.
+
+
+def test_default_scan_distance_hard_limit_is_700mm():
+    assert MAX_SCAN_DISTANCE == 700.
 
 
 def test_endstop_miss_returns_zero_to_klipper_for_normal_no_trigger_handling():

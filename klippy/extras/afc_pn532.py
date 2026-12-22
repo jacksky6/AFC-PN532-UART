@@ -17,7 +17,7 @@ from .afc_pn532_impl.transport import MCUUARTTransport
 from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
-MAX_SCAN_DISTANCE = 400.0
+MAX_SCAN_DISTANCE = 700.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'

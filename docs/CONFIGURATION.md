@@ -67,8 +67,8 @@ This add-on does not support PrusaTag/SLIX2.
 
 `auto_scan` defaults to `True`. After AFC successfully prepares a lane, the
 add-on performs a stationary read and then a bounded lane scan if needed.
-`scan_distance` defaults to 400 mm and is the maximum forward lane travel
-during that scan. It cannot exceed 400 mm. Zero keeps the stationary check
+`scan_distance` defaults to 700 mm and is the maximum forward lane travel
+during that scan. It cannot exceed 700 mm. Zero keeps the stationary check
 only.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
 the automatic scan and default to AFC's short homing values, 50 mm/s and
@@ -86,17 +86,24 @@ reported to the Fluidd/Mainsail console, regardless of `debug`.
 ## Virtual endstop mappings
 
 The default four-lane configuration includes an `homing_endstop_pins` entry
-for each matching `[AFC_stepper laneN]`. Klipper merges these repeated sections
-with AFC's lane definitions. AFC's normal homing continues to use its selected
-endstop. The PN532 endstop is selected internally by the automatic post-prep
-scan.
+and an optional `load_to_hub: False` override for each matching
+`[AFC_stepper laneN]`. Klipper merges these repeated sections with AFC's lane
+definitions. The override skips AFC's `dist_hub` pre-feed so the PN532 scan
+starts at the LOAD position. This changes normal BoxTurtle prep staging for
+those lanes, but is not required for the plugin to work. Remove the override
+to keep AFC's existing `load_to_hub` behavior. If the lane already defines
+`load_to_hub`, edit that existing option instead of adding a duplicate. AFC's
+normal homing continues to use its selected endstop. The PN532 endstop is
+selected internally by the automatic post-prep scan.
 
 If a lane already has a custom `homing_endstop_pins` option, combine the
 existing endstop names and `afc_pn532:<lane>` in one comma-separated option.
 Duplicate option values do not combine automatically.
 
 The [automatic scan](AUTOMATIC_SCANNING.md) stays within the individual
-lane's configured travel. The add-on does not change AFC `load_to_hub`.
+lane's configured travel. The supplied lane config offers
+`load_to_hub: False` as an optional way to begin scanning from the LOAD
+position.
 
 ## Commands
 
