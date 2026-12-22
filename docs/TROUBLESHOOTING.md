@@ -56,6 +56,17 @@ lookup miss from a rich tag parse failure. Auto-create requires
 `spoolman_auto_create: True` and a parsed material field. It never runs when
 `spoolman_lookup: False`.
 
+## Direct mode does not update AFC
+
+With `spoolman_lookup: False`, check `klippy.log` for `AFC metadata apply` and
+`AFC command` entries. The tag must contain a supported field. Missing fields
+are intentionally ignored. A lane with an existing `spool_id` is also left
+unchanged so a Spoolman assignment is not overwritten. If an individual AFC
+command fails, the log includes the command and exception while other fields
+continue to be attempted. Confirm that the installed AFC version provides
+`SET_COLOR`, `SET_MATERIAL`, `SET_WEIGHT`, `SET_FILAMENT_INFO`, and
+`AFC_SET_SPOOL_TEMP`.
+
 ## Installation and updates
 
 The installer updates only its own checkout, symlinks the Klipper extension,

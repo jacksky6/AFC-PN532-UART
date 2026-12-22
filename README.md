@@ -15,6 +15,8 @@ AFC source files and does not require Happy Hare.
 - The configuration template maps a standard four-lane BoxTurtle to UART
   channels 0-3. Remove or edit sections for other lane counts and names.
 - Spoolman UID lookup, supported rich-tag parsing, and AFC lane assignment.
+- Optional direct AFC lane updates when Spoolman lookup is disabled. Missing tag
+  fields are ignored and existing Spoolman assignments are protected.
 - Automatic, bounded lane scanning after successful AFC preparation.
 
 I2C, SPI, host USB-to-TTL serial adapters, EMU, reader sharing, tag writing,

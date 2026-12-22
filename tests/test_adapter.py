@@ -112,6 +112,62 @@ def test_metadata_spool_id_accepts_positive_int_or_digit_string():
     assert _metadata_spoolman_id({"spool_id": 15, "spoolman_id": 16}) is None
 
 
+def _direct_afc_manager(lane=None):
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.gcode = MagicMock()
+    manager.printer = MagicMock()
+    lane = lane or SimpleNamespace(spool_id=None, material=None)
+    manager.afc = SimpleNamespace(lanes={"lane1": lane},
+                                  run_script=MagicMock())
+    return manager, lane
+
+
+def test_parsed_metadata_is_applied_to_afc_without_spoolman():
+    manager, _lane = _direct_afc_manager()
+    reader = SimpleNamespace(lane="lane1", debug=0)
+    gcmd = MagicMock()
+
+    manager._apply_tag_to_afc(reader, gcmd, {
+        "brand": "Bambu Lab", "material": "PLA",
+        "material_detail": "PLA Basic", "color_hex": "307FE2",
+        "second_color_hex": "FFFFFF", "diameter_mm": 1.75,
+        "weight_g": 1000, "spool_weight_g": 190, "density": 1.24,
+        "bed_temp": 55,
+    })
+
+    commands = [call.args[0] for call in manager.afc.run_script.call_args_list]
+    assert commands == [
+        "SET_COLOR LANE=lane1 COLORS=307FE2,FFFFFF COLOR_MODE=gradient",
+        "SET_MATERIAL LANE=lane1 MATERIAL=PLA DENSITY=1.24 DIAMETER=1.75 EMPTY_SPOOL_WEIGHT=190",
+        "SET_WEIGHT LANE=lane1 WEIGHT=1000",
+        'SET_FILAMENT_INFO LANE=lane1 VENDOR="Bambu Lab" NAME="PLA Basic"',
+        "AFC_SET_SPOOL_TEMP LANE=lane1 BED_TEMP=55",
+    ]
+    assert all(call.kwargs["gcmd"] is gcmd
+               for call in manager.afc.run_script.call_args_list)
+
+
+def test_missing_metadata_fields_are_omitted_without_defaults():
+    manager, _lane = _direct_afc_manager()
+    reader = SimpleNamespace(lane="lane1", debug=0)
+
+    manager._apply_tag_to_afc(reader, MagicMock(), {"material": "PLA"})
+
+    assert [call.args[0] for call in manager.afc.run_script.call_args_list] == [
+        "SET_MATERIAL LANE=lane1 MATERIAL=PLA"]
+
+
+def test_existing_spoolman_lane_is_not_overwritten_by_tag_metadata():
+    manager, _lane = _direct_afc_manager(SimpleNamespace(spool_id=12,
+                                                         material="PLA"))
+    reader = SimpleNamespace(lane="lane1", debug=0)
+
+    manager._apply_tag_to_afc(reader, MagicMock(), {
+        "material": "ABS", "color_hex": "FF0000", "weight_g": 800})
+
+    manager.afc.run_script.assert_not_called()
+
+
 class _FakePN532Driver:
     def __init__(self, target):
         self.target = target

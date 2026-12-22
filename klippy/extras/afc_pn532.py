@@ -7,6 +7,7 @@
 from collections import OrderedDict
 import json
 import math
+import re
 from urllib.parse import quote, urlencode, urljoin
 from urllib.request import Request
 
@@ -114,6 +115,29 @@ def _metadata_spoolman_id(metadata):
     if len(set(values)) > 1:
         return None
     return values[0] if values else None
+
+
+def _gcode_value(value):
+    """Quote a value when its tag text cannot be a single G-code token."""
+    if value is None:
+        return None
+    value = str(value).strip()
+    if not value:
+        return None
+    if any(char.isspace() for char in value) or '"' in value:
+        value = value.replace('\\', '\\\\').replace('"', '\\"')
+        return '"%s"' % value
+    return value
+
+
+def _metadata_color(value):
+    """Return an AFC-compatible six-digit RGB value, or None."""
+    if value is None:
+        return None
+    color = str(value).strip().lstrip('#')
+    if not re.fullmatch(r'[0-9A-Fa-f]{6}', color):
+        return None
+    return color.upper()
 
 
 class AFCPN532Endstop:
@@ -598,6 +622,8 @@ class AFCPN532Manager:
                 return
         metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
         self._report_tag_metadata(gcmd, reader, metadata)
+        if not self.spoolman_lookup:
+            self._apply_tag_to_afc(reader, gcmd, metadata)
 
     def cmd_post_prep(self, gcmd):
         lane_name = gcmd.get('LANE', None)
@@ -755,6 +781,8 @@ class AFCPN532Manager:
             elif queued:
                 self._debug_report(reader, gcmd,
                                    'Spoolman lookup queued for UID=%s' % uid)
+        else:
+            self._apply_tag_to_afc(reader, gcmd, metadata)
 
     def _report_tag_metadata(self, gcmd, reader, metadata):
         if not isinstance(metadata, dict):
@@ -766,6 +794,167 @@ class AFCPN532Manager:
         if summary:
             gcmd.respond_info('[afc_pn532 %s] %s' %
                               (reader.lane, ' '.join(summary)))
+
+    @staticmethod
+    def _tag_number(metadata, key):
+        """Return a finite numeric tag field without inventing a value."""
+        value = metadata.get(key)
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(number):
+            return None
+        return number
+
+    def _apply_tag_to_afc(self, reader, gcmd, metadata):
+        """Apply parsed metadata through AFC's public lane commands.
+
+        This path is used only when Spoolman lookup is disabled. It deliberately
+        leaves an already assigned Spoolman lane untouched and omits every
+        command argument whose tag field is absent or invalid.
+        """
+        if not isinstance(metadata, dict):
+            self._debug_report(reader, gcmd,
+                               'AFC metadata apply skipped: no parsed fields')
+            return
+        afc = self.afc or self.printer.lookup_object('AFC', None)
+        lane = getattr(afc, 'lanes', {}).get(reader.lane) if afc else None
+        if lane is None or afc is None:
+            logger.warning('[afc_pn532 %s] AFC metadata apply skipped: lane unavailable',
+                           reader.lane)
+            return
+        spool_id = getattr(lane, 'spool_id', None)
+        if spool_id not in (None, '', 0, '0'):
+            self._debug_report(
+                reader, gcmd,
+                'AFC metadata apply skipped: lane already has Spoolman spool %s' %
+                spool_id)
+            return
+
+        lane_name = reader.lane
+        commands = []
+        applied_fields = []
+        skipped_fields = []
+
+        color = _metadata_color(metadata.get('color_hex'))
+        second_color = _metadata_color(metadata.get('second_color_hex'))
+        if color and second_color:
+            commands.append(
+                'SET_COLOR LANE=%s COLORS=%s,%s COLOR_MODE=gradient' %
+                (lane_name, color, second_color))
+            applied_fields.extend(('color_hex', 'second_color_hex'))
+        elif color:
+            commands.append('SET_COLOR LANE=%s COLOR=%s' % (lane_name, color))
+            applied_fields.append('color_hex')
+        else:
+            for key in ('color_hex', 'second_color_hex'):
+                if metadata.get(key) is not None:
+                    skipped_fields.append(key)
+
+        material = _gcode_value(metadata.get('material'))
+        material_args = []
+        if material:
+            material_args.append('MATERIAL=%s' % material)
+            applied_fields.append('material')
+        optional_material = (
+            ('density', 'DENSITY'),
+            ('diameter_mm', 'DIAMETER'),
+            ('spool_weight_g', 'EMPTY_SPOOL_WEIGHT'),
+        )
+        optional_values = []
+        for key, argument in optional_material:
+            number = self._tag_number(metadata, key)
+            if number is None:
+                if metadata.get(key) is not None:
+                    skipped_fields.append(key)
+                continue
+            optional_values.append((key, argument, number))
+        if not material and optional_values:
+            existing_material = _gcode_value(getattr(lane, 'material', None))
+            if existing_material:
+                material_args.append('MATERIAL=%s' % existing_material)
+                logger.info('[afc_pn532 %s] tag has no material; retaining AFC material %s',
+                            lane_name, existing_material)
+            else:
+                skipped_fields.extend(item[0] for item in optional_values)
+                optional_values = []
+        for key, argument, number in optional_values:
+            text = ('%g' % number)
+            material_args.append('%s=%s' % (argument, text))
+            applied_fields.append(key)
+        if material_args:
+            commands.append('SET_MATERIAL LANE=%s %s' %
+                            (lane_name, ' '.join(material_args)))
+
+        weight = self._tag_number(metadata, 'weight_g')
+        if weight is not None:
+            commands.append('SET_WEIGHT LANE=%s WEIGHT=%g' % (lane_name, weight))
+            applied_fields.append('weight_g')
+        elif metadata.get('weight_g') is not None:
+            skipped_fields.append('weight_g')
+
+        filament_args = []
+        brand = _gcode_value(metadata.get('brand'))
+        material_detail = _gcode_value(metadata.get('material_detail'))
+        if brand:
+            filament_args.append('VENDOR=%s' % brand)
+            applied_fields.append('brand')
+        elif metadata.get('brand') is not None:
+            skipped_fields.append('brand')
+        if material_detail:
+            filament_args.append('NAME=%s' % material_detail)
+            applied_fields.append('material_detail')
+        elif metadata.get('material_detail') is not None:
+            skipped_fields.append('material_detail')
+        if filament_args:
+            commands.append('SET_FILAMENT_INFO LANE=%s %s' %
+                            (lane_name, ' '.join(filament_args)))
+
+        temp_args = []
+        for key, argument in (('bed_temp', 'BED_TEMP'),
+                              ('extruder_temp', 'EXTRUDER_TEMP')):
+            number = self._tag_number(metadata, key)
+            if number is None:
+                if metadata.get(key) is not None:
+                    skipped_fields.append(key)
+                continue
+            if number < 0 or number != int(number):
+                skipped_fields.append(key)
+                continue
+            temp_args.append('%s=%d' % (argument, int(number)))
+            applied_fields.append(key)
+        if temp_args:
+            commands.append('AFC_SET_SPOOL_TEMP LANE=%s %s' %
+                            (lane_name, ' '.join(temp_args)))
+
+        if not commands:
+            self._debug_report(reader, gcmd,
+                               'AFC metadata apply skipped: no applicable fields'
+                               + ((' skipped=' + ','.join(skipped_fields))
+                                  if skipped_fields else ''))
+            return
+
+        logger.info('[afc_pn532 %s] applying tag metadata to AFC: %s',
+                    lane_name, ', '.join(applied_fields) or '-')
+        if skipped_fields:
+            logger.info('[afc_pn532 %s] AFC metadata fields skipped: %s',
+                        lane_name, ', '.join(skipped_fields))
+        succeeded = []
+        for command in commands:
+            try:
+                logger.info('[afc_pn532 %s] AFC command: %s', lane_name, command)
+                afc.run_script(command, gcmd=gcmd)
+                succeeded.append(command.split(' ', 1)[0])
+            except Exception as exc:
+                logger.warning('[afc_pn532 %s] AFC metadata command failed: %s (%s)',
+                               lane_name, command, exc)
+        self._debug_report(
+            reader, gcmd,
+            'AFC metadata apply complete commands=%s' %
+            (','.join(succeeded) if succeeded else 'none'))
 
     def cmd_status(self, gcmd):
         for reader in self.readers.values():

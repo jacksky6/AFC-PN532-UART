@@ -16,8 +16,29 @@ spoolman_rfid_key: rfid
 
 `spoolman_lookup` controls UID lookup and assignment. When it is `False`, the
 reader goes directly to the configured tag parser and does not contact
-Spoolman. `spoolman_auto_create` has no effect while lookup is disabled. It is
+Spoolman. Parsed fields are then written to the AFC lane using AFC's public
+commands. `spoolman_auto_create` has no effect while lookup is disabled. It is
 `False` by default because creating a database record is a persistent action.
+
+## Direct AFC lane updates without Spoolman
+
+When direct mode is active, the add-on does not create a Spoolman record and
+does not set `spool_id`. It updates only fields present in the parsed tag.
+The mapping is:
+
+| Parsed field | AFC command |
+|---|---|
+| `color_hex`, `second_color_hex` | `SET_COLOR` |
+| `material`, `density`, `diameter_mm`, `spool_weight_g` | `SET_MATERIAL` |
+| `weight_g` | `SET_WEIGHT` |
+| `brand`, `material_detail` | `SET_FILAMENT_INFO` |
+| `bed_temp`, `extruder_temp` | `AFC_SET_SPOOL_TEMP` |
+
+The add-on ignores absent or invalid fields and does not invent values. If a
+lane already has a Spoolman `spool_id`, the complete direct update is skipped
+to avoid overwriting that assignment. Each command and any skipped field are
+written to `klippy.log`. A failure in one AFC command is logged and the
+remaining commands are still attempted.
 
 ## UID-first lookup
 

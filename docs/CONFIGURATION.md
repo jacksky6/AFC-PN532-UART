@@ -28,11 +28,22 @@ normally only need `uart_mcu` and `uart_channel`.
 `spoolman_lookup` enables UID-first lookup and automatic lane assignment when
 a unique Spoolman match is found. With it enabled, a unique UID match skips
 rich tag parsing. A miss falls back to the parser. Set `spoolman_lookup: False`
-to parse the tag directly without contacting Spoolman. `spoolman_rfid_key`
+to parse the tag directly without contacting Spoolman. In this mode, parsed
+fields are applied to the AFC lane through AFC's public `SET_*` commands. An
+existing Spoolman assignment is left unchanged. `spoolman_rfid_key`
 names the legacy Spoolman extra field to search for the UID. Native Spoolman
 tags are also searched. `spoolman_auto_create` is off by default and must be
 enabled separately before an unmatched parsed tag can create a Spoolman
 vendor, filament, spool, and native UID link.
+
+When direct AFC updates are enabled, the add-on maps available tag fields as
+follows. `color_hex` and `second_color_hex` use `SET_COLOR`, `material`,
+`density`, `diameter_mm`, and `spool_weight_g` use `SET_MATERIAL`, `weight_g`
+uses `SET_WEIGHT`, `brand` and `material_detail` use `SET_FILAMENT_INFO`, and
+`bed_temp` or `extruder_temp` use `AFC_SET_SPOOL_TEMP`. Missing or invalid
+fields are omitted, so the add-on does not replace them with parser or AFC
+defaults. The parser's internal `filament_id` is not sent as AFC's
+`FILAMENT_ID` because those identifiers have different meanings.
 
 `rx_gain` accepts `18`, `23`, `33`, `38`, `43`, or `48` dB and defaults to
 `38` dB, the PN532 Type-A receiver default. Initialization writes both the
@@ -105,6 +116,11 @@ for `RFID_HUB_STATUS`, so checking status does not send another version query.
 Supported tag metadata is also reported in the command response. Results from
 an older read are ignored, and a pending result is discarded if the tag is
 removed or the AFC lane's spool assignment changes before it returns.
+
+With `spoolman_lookup: False`, `RFID_HUB_READ` and automatic post-prep scans
+apply parsed metadata immediately through AFC's public lane commands. The
+commands are logged individually. A command failure is logged and does not
+discard the UID or stop the rest of the available metadata from being applied.
 
 `RFID_HUB_READ LANE=<lane>` is the manual stationary read test. Automatic reads
 are attached to AFC's successful post-prep hook. The add-on chains the lane's
