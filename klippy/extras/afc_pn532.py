@@ -7,7 +7,7 @@
 from collections import OrderedDict
 import json
 import math
-from urllib.parse import urlencode, urljoin
+from urllib.parse import quote, urlencode, urljoin
 from urllib.request import Request
 
 from .afc_pn532_impl.pn532_uart import PN532UARTDriver
@@ -15,8 +15,7 @@ from .afc_pn532_impl.transport import MCUUARTTransport
 from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
-MAX_SCAN_DISTANCE = 200.0
-SCAN_MARGIN = 10.0
+MAX_SCAN_DISTANCE = 400.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
@@ -305,7 +304,7 @@ class AFCPN532Reader:
         self.last_uid = uid
         return uid
 
-    def read_tag(self):
+    def read_tag(self, parse_metadata=None):
         """Read a UID first, then best-effort rich metadata from supported tags."""
         if not self.initialized:
             raise AFCPN532Error('reader is not initialized')
@@ -317,7 +316,9 @@ class AFCPN532Reader:
         uid = target.get('uid')
         self.present = uid is not None
         self.last_uid = uid
-        if not uid or not self.tag_parsing:
+        if parse_metadata is None:
+            parse_metadata = self.tag_parsing
+        if not uid or not parse_metadata:
             self.driver._release_current_target(reason='afc_uid_read_complete')
             return uid, None
         metadata = None
@@ -403,6 +404,7 @@ class AFCPN532Manager:
         self._pending_scans = {}
         self.afc = None
         self.spoolman_lookup = config.getboolean('spoolman_lookup', True)
+        self.spoolman_auto_create = config.getboolean('spoolman_auto_create', False)
         self.auto_scan = config.getboolean('auto_scan', True)
         self.probe_poll_interval = config.getfloat('probe_poll_interval', .02,
                                                    above=0.)
@@ -527,14 +529,28 @@ class AFCPN532Manager:
 
     def cmd_read(self, gcmd):
         reader = self._reader_from_gcmd(gcmd)
-        uid, metadata = reader.read_tag()
+        self._dispatch_reader_read(gcmd, reader)
+
+    def _respond_info(self, gcmd, message):
+        try:
+            gcmd.respond_info(message)
+        except Exception:
+            self.gcode.respond_info(message)
+
+    def _dispatch_reader_read(self, gcmd, reader):
+        """Read a UID first, then resolve Spoolman before reading tag memory."""
+        uid = reader.read_uid()
         if uid is None:
-            gcmd.respond_info('[afc_pn532 %s] no tag' % reader.lane)
+            self._respond_info(gcmd, '[afc_pn532 %s] no tag' % reader.lane)
             return
-        gcmd.respond_info('[afc_pn532 %s] UID=%s' % (reader.lane, uid))
-        self._report_tag_metadata(gcmd, reader, metadata)
+        self._respond_info(gcmd, '[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         if self.spoolman_lookup:
-            self.lookup_spool(reader, uid, metadata)
+            queued = self.lookup_spool(reader, uid, None,
+                                       parse_on_miss=reader.tag_parsing)
+            if queued:
+                return
+        metadata = reader.read_tag(parse_metadata=reader.tag_parsing)[1]
+        self._report_tag_metadata(gcmd, reader, metadata)
 
     def cmd_post_prep(self, gcmd):
         lane_name = gcmd.get('LANE', None)
@@ -590,14 +606,16 @@ class AFCPN532Manager:
         self._pending_scans[reader.lane] = timer
 
     def _scan_travel(self, lane, reader):
-        # loaded_to_hub means parked BEFORE the merge. Several lanes can
-        # be parked simultaneously. Never advance beyond that parking point.
+        # The reader scan is always forward from the AFC lane parking position.
+        # It may cross the shared hub endstop, so every filament must be clear
+        # of the hub before motion is authorized.
         hub = lane.hub_obj
         if (not hub or not getattr(hub, 'switch_pin', None)
                 or hub.is_virtual_pin() or hub.state
-                or self.afc.current or lane.load_to_hub != lane.loaded_to_hub
+                or self.afc.current or lane.loaded_to_hub
                 or not lane.prep_state or not lane.load_state
-                or any(item.tool_loaded or getattr(item, 'prep_active', False)
+                or any(item.loaded_to_hub or item.tool_loaded
+                       or getattr(item, 'prep_active', False)
                        for item in self.afc.lanes.values())):
             return 0.
         drive = lane.drive_stepper or lane
@@ -608,21 +626,20 @@ class AFCPN532Manager:
             logger.warning('[afc_pn532 %s] check drive state and homing_endstop_pins',
                            reader.lane)
             return 0.
-        if not lane.dist_hub or not math.isfinite(lane.dist_hub):
-            return 0.
-        limit = min(reader.scan_distance, lane.dist_hub - SCAN_MARGIN)
+        limit = min(reader.scan_distance, MAX_SCAN_DISTANCE)
         if not math.isfinite(limit) or limit <= 0.:
             return 0.
-        return -limit if lane.loaded_to_hub else limit
+        return limit
 
     def _auto_scan(self, reader, lane, gcmd):
         if (not reader.initialized or not lane.load_state or not lane.prep_state
                 or lane.tool_loaded or lane.is_direct_hub()
                 or self.afc.function.is_printing(check_movement=True)):
             return
-        uid, metadata = reader.read_tag()
+        uid = reader.read_uid()
         if uid:
-            self._report_auto_tag(gcmd, reader, uid, metadata)
+            self._report_auto_tag(gcmd, reader, uid, None,
+                                  parse_on_miss=reader.tag_parsing)
             return
 
         travel = self._scan_travel(lane, reader)
@@ -641,7 +658,7 @@ class AFCPN532Manager:
             try:
                 if homed:
                     detected = reader.last_uid
-                    uid, metadata = reader.read_tag()
+                    uid, metadata = reader.read_tag(parse_metadata=True)
                     if detected and uid and _uid_normalize(detected) != _uid_normalize(uid):
                         raise AFCPN532Error('tag changed after the probe stopped')
                     if detected and not uid:
@@ -658,16 +675,16 @@ class AFCPN532Manager:
         finally:
             drive.do_enable(False)
         if uid:
-            self._report_auto_tag(gcmd, reader, uid, metadata)
+            self._report_auto_tag(gcmd, reader, uid, metadata, parse_on_miss=False)
         else:
             logger.info('[afc_pn532 %s] no readable tag within %.1f mm',
                         reader.lane, abs(travel))
 
-    def _report_auto_tag(self, gcmd, reader, uid, metadata):
-        gcmd.respond_info('[afc_pn532 %s] UID=%s' % (reader.lane, uid))
+    def _report_auto_tag(self, gcmd, reader, uid, metadata, parse_on_miss=False):
+        self._respond_info(gcmd, '[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         self._report_tag_metadata(gcmd, reader, metadata)
         if self.spoolman_lookup:
-            self.lookup_spool(reader, uid, metadata)
+            self.lookup_spool(reader, uid, metadata, parse_on_miss=parse_on_miss)
 
     def _report_tag_metadata(self, gcmd, reader, metadata):
         if not isinstance(metadata, dict):
@@ -690,49 +707,148 @@ class AFCPN532Manager:
                                  _firmware_summary(status['firmware_version']),
                                  status['error'] or '-'))
 
-    def lookup_spool(self, reader, uid, metadata=None):
+    def _spoolman_request(self, moonraker, method, path, body=None):
+        payload = {'request_method': method, 'path': path}
+        if body is not None:
+            payload['body'] = json.dumps(body)
+        request = Request(
+            urljoin(moonraker.host, 'server/spoolman/proxy'),
+            urlencode(payload).encode())
+        return moonraker._get_results(request, print_error=False)
+
+    @staticmethod
+    def _spool_list(result):
+        return result if isinstance(result, list) else []
+
+    def lookup_spool(self, reader, uid, metadata=None, *, parse_on_miss=False):
         afc = self.afc or self.printer.lookup_object('AFC', None)
         moonraker = getattr(afc, 'moonraker', None) if afc is not None else None
         lane = getattr(afc, 'lanes', {}).get(reader.lane) if afc else None
         if moonraker is None or lane is None:
             logger.info('[afc_pn532 %s] AFC/Spoolman is not ready', reader.lane)
-            return
+            return False
         generation = self._lookup_generation.get(reader.lane, 0) + 1
         self._lookup_generation[reader.lane] = generation
         previous_spool_id = getattr(lane, 'spool_id', None)
         moonraker._write_queue.put_nowait((self._lookup_spool_worker,
                                            (moonraker, lane, reader, uid, metadata,
-                                            generation, previous_spool_id)))
+                                            generation, previous_spool_id,
+                                            parse_on_miss)))
+        return True
 
     def _lookup_spool_worker(self, moonraker, lane, reader, uid, metadata=None,
-                             generation=None, previous_spool_id=None):
-        request = Request(
-            urljoin(moonraker.host, 'server/spoolman/proxy'),
-            urlencode({'request_method': 'GET', 'path': '/v1/spool'}).encode())
-        result = moonraker._get_results(request, print_error=False)
+                             generation=None, previous_spool_id=None,
+                             parse_on_miss=False):
         uid = _uid_normalize(uid)
-        matches = _find_spool_matches(result, uid, self.spoolman_rfid_key)
+        result = self._spoolman_request(
+            moonraker, 'GET', '/v1/spool?tag=%s' % quote(uid, safe=''))
+        matches = _find_spool_matches(self._spool_list(result), uid,
+                                      self.spoolman_rfid_key)
+        # Older Spoolman versions and legacy AFC/HH extra fields do not honor
+        # the native tag filter. Keep a compatibility fallback for those.
+        if not matches:
+            result = self._spoolman_request(moonraker, 'GET', '/v1/spool')
+            matches = _find_spool_matches(self._spool_list(result), uid,
+                                          self.spoolman_rfid_key)
+        matches = self._resolve_metadata_spool_worker(
+            moonraker, uid, metadata, matches)
+        if not matches and metadata is not None and getattr(self, 'spoolman_auto_create', False):
+            created = self._create_spool_worker(moonraker, uid, metadata)
+            if created is not None:
+                matches = [created]
+        self._queue_spool_result(lane, reader, uid, matches, generation,
+                                 previous_spool_id, parse_on_miss,
+                                 moonraker)
+
+    def _resolve_metadata_spool_worker(self, moonraker, uid, metadata, matches):
         spool_id = _metadata_spoolman_id(metadata)
         if matches and spool_id is not None:
             if len(matches) == 1 and matches[0].get('id') != spool_id:
-                logger.warning(
-                    '[afc_pn532 %s] UID %s maps to spool %s, but the tag names spool %s; lane unchanged',
-                    reader.lane, uid, matches[0].get('id'), spool_id)
-                matches = []
+                logger.warning('UID %s maps to spool %s, but tag names spool %s',
+                               uid, matches[0].get('id'), spool_id)
+                return []
         elif not matches and spool_id is not None:
-            detail_request = Request(
-                urljoin(moonraker.host, 'server/spoolman/proxy'),
-                urlencode({'request_method': 'GET',
-                           'path': '/v1/spool/%d' % spool_id}).encode())
-            detail = moonraker._get_results(detail_request, print_error=False)
+            detail = self._spoolman_request(
+                moonraker, 'GET', '/v1/spool/%d' % spool_id)
             if isinstance(detail, dict) and detail.get('id') == spool_id:
-                matches = [detail]
+                return [detail]
+        return matches
+
+    def _find_or_create_vendor(self, moonraker, name):
+        name = str(name or 'Generic').strip() or 'Generic'
+        vendors = self._spoolman_request(
+            moonraker, 'GET', '/v1/vendor?name=%s' % quote(name, safe=''))
+        for vendor in self._spool_list(vendors):
+            if str(vendor.get('name', '')).strip().casefold() == name.casefold():
+                return vendor.get('id')
+        created = self._spoolman_request(
+            moonraker, 'POST', '/v1/vendor', {'name': name})
+        return created.get('id') if isinstance(created, dict) else None
+
+    def _find_or_create_filament(self, moonraker, metadata):
+        material = str(metadata.get('material') or '').strip()
+        if not material:
+            return None
+        brand = str(metadata.get('brand') or 'Generic').strip() or 'Generic'
+        color = str(metadata.get('color_hex') or '').strip().lstrip('#').upper()
+        vendor_id = self._find_or_create_vendor(moonraker, brand)
+        if vendor_id is None:
+            return None
+        filaments = self._spoolman_request(
+            moonraker, 'GET', '/v1/filament?vendor_id=%s' % vendor_id)
+        for filament in self._spool_list(filaments):
+            if (filament.get('vendor_id') == vendor_id
+                    and str(filament.get('material', '')).casefold() == material.casefold()
+                    and (not color or str(filament.get('color_hex', '')).upper() == color)):
+                return filament.get('id')
+        body = {
+            'name': '%s %s%s' % (brand, material,
+                                 (' #' + color) if color else ''),
+            'vendor_id': int(vendor_id), 'material': material,
+            'density': float(metadata.get('density', 1.24) or 1.24),
+            'diameter': float(metadata.get('diameter_mm', 1.75) or 1.75),
+        }
+        if color:
+            body['color_hex'] = color
+        if metadata.get('weight_g') is not None:
+            body['weight'] = float(metadata['weight_g'])
+        created = self._spoolman_request(moonraker, 'POST', '/v1/filament', body)
+        return created.get('id') if isinstance(created, dict) else None
+
+    def _create_spool_worker(self, moonraker, uid, metadata):
+        filament_id = self._find_or_create_filament(moonraker, metadata)
+        if filament_id is None:
+            logger.info('UID %s has no usable filament metadata for auto-create', uid)
+            return None
+        weight = metadata.get('weight_g')
+        body = {'filament_id': int(filament_id)}
+        if weight is not None:
+            body['initial_weight'] = float(weight)
+            body['remaining_weight'] = float(weight)
+        spool = self._spoolman_request(moonraker, 'POST', '/v1/spool', body)
+        if not isinstance(spool, dict) or spool.get('id') is None:
+            return None
+        linked = self._spoolman_request(
+            moonraker, 'POST', '/v1/spool/%d/tag' % spool['id'],
+            {'uid': uid, 'format': metadata.get('tag_format', 'pn532')})
+        if not isinstance(linked, dict):
+            logger.warning('Created Spoolman spool %s but could not link UID %s',
+                           spool['id'], uid)
+            return None
+        logger.info('Created and linked Spoolman spool %s for UID %s',
+                    spool['id'], uid)
+        return spool
+
+    def _queue_spool_result(self, lane, reader, uid, matches, generation,
+                            previous_spool_id, parse_on_miss, moonraker):
         self.reactor.register_async_callback(
             lambda eventtime: self._apply_spool_result(
-                lane, reader, uid, matches, generation, previous_spool_id))
+                lane, reader, uid, matches, generation, previous_spool_id,
+                parse_on_miss, moonraker))
 
     def _apply_spool_result(self, lane, reader, uid, matches, generation=None,
-                            previous_spool_id=None):
+                            previous_spool_id=None, parse_on_miss=False,
+                            moonraker=None):
         if (generation is not None
                 and self._lookup_generation.get(reader.lane) != generation):
             logger.info('[afc_pn532 %s] ignoring stale Spoolman lookup for UID %s',
@@ -740,14 +856,35 @@ class AFCPN532Manager:
             return
         if (generation is not None
                 and _uid_normalize(getattr(reader, 'last_uid', None)) != uid):
-            logger.info('[afc_pn532 %s] ignoring Spoolman result for superseded UID %s',
-                        reader.lane, uid)
+            logger.info('[afc_pn532 %s] ignoring superseded UID %s', reader.lane, uid)
             return
         if (generation is not None
                 and getattr(lane, 'spool_id', None) != previous_spool_id):
-            logger.info('[afc_pn532 %s] lane spool changed during lookup; preserving the current assignment',
-                        reader.lane)
+            logger.info('[afc_pn532 %s] lane spool changed during lookup', reader.lane)
             return
+        if len(matches) != 1 and parse_on_miss:
+            try:
+                parsed_uid, metadata = reader.read_tag(parse_metadata=True)
+            except Exception as exc:
+                logger.warning('[afc_pn532 %s] rich-tag fallback failed: %s',
+                               reader.lane, exc)
+                parsed_uid, metadata = None, None
+            if _uid_normalize(parsed_uid) == uid:
+                self._report_tag_metadata(self.gcode, reader, metadata)
+                # A plain parse result is only reported when auto-create is
+                # disabled. Embedded spool IDs and auto-create need another
+                # background request, while the Klipper reactor stays free.
+                needs_resolution = (metadata is not None and (
+                    getattr(self, 'spoolman_auto_create', False)
+                    or _metadata_spoolman_id(metadata) is not None))
+                if moonraker is not None and needs_resolution:
+                    generation = self._lookup_generation.get(reader.lane, generation)
+                    previous_spool_id = getattr(lane, 'spool_id', None)
+                    moonraker._write_queue.put_nowait((
+                        self._resolve_after_parse_worker,
+                        (moonraker, lane, reader, uid, metadata, generation,
+                         previous_spool_id)))
+                return
         if len(matches) != 1:
             logger.warning('[afc_pn532 %s] UID %s matched %d Spoolman spools; lane unchanged',
                            reader.lane, uid, len(matches))
@@ -761,6 +898,17 @@ class AFCPN532Manager:
             logger.warning('[afc_pn532 %s] could not assign spool %s: %s',
                            reader.lane, spool_id, exc)
 
+    def _resolve_after_parse_worker(self, moonraker, lane, reader, uid,
+                                    metadata, generation, previous_spool_id):
+        matches = self._resolve_metadata_spool_worker(
+            moonraker, uid, metadata, [])
+        if not matches and getattr(self, 'spoolman_auto_create', False):
+            created = self._create_spool_worker(moonraker, uid, metadata)
+            if created is not None:
+                matches = [created]
+        self._queue_spool_result(lane, reader, uid, matches, generation,
+                                 previous_spool_id, False, moonraker)
+
 
 def load_config(config):
     return AFCPN532Manager(config)
@@ -773,3 +921,5 @@ def load_config_prefix(config):
         manager = printer.load_object(config, 'afc_pn532')
     return AFCPN532Reader(config, manager)
 
+
+\n

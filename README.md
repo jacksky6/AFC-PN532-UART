@@ -35,6 +35,9 @@ bridge's hardware UART ports.
 - [Installation](docs/INSTALLATION.md)
 - [Configuration and commands](docs/CONFIGURATION.md)
 - [Automatic post-prep scanning](docs/AUTOMATIC_SCANNING.md)
+- [Spoolman lookup and auto-create](docs/SPOOLMAN.md)
+- [Supported tag formats](docs/TAG_FORMATS.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Development and testing](docs/DEVELOPMENT.md)
 - [Source attribution](docs/SOURCE_ATTRIBUTION.md)
 

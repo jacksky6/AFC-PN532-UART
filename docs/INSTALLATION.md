@@ -84,9 +84,10 @@ placeholder that must be replaced. For USB, replace its CAN options with a
 serial-by-id path.
 
 Automatic scanning is enabled by default after AFC successfully prepares a
-lane. The plugin chains any existing lane `post_prep_macro` before scanning.
+lane. Spoolman UID lookup is enabled by default, while persistent auto-create
+is disabled by default. The plugin chains any existing lane `post_prep_macro` before scanning.
 No user macro edit is required. See [Automatic post-prep scanning](AUTOMATIC_SCANNING.md)
-for the motion guards, distance limit, and disable option.
+for the empty-Hub guard, forward distance limit, and disable option.
 
 The installer copies the template only when `afc_pn532.cfg` is missing. An
 existing configuration is preserved during reinstall. This project currently

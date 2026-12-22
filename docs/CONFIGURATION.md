@@ -25,9 +25,14 @@ be overridden in an individual `[afc_pn532 <lane>]` section. Lane sections
 normally only need `uart_mcu` and `uart_channel`.
 
 `probe_poll_interval` sets the virtual-endstop polling interval in seconds.
-`spoolman_lookup` enables UID lookup and automatic lane assignment when a
-unique Spoolman match is found. `spoolman_rfid_key` names the legacy Spoolman
-extra field to search for the UID. Native Spoolman tags are also searched.
+`spoolman_lookup` enables UID-first lookup and automatic lane assignment when
+a unique Spoolman match is found. With it enabled, a unique UID match skips
+rich tag parsing. A miss falls back to the parser. Set `spoolman_lookup: False`
+to parse the tag directly without contacting Spoolman. `spoolman_rfid_key`
+names the legacy Spoolman extra field to search for the UID. Native Spoolman
+tags are also searched. `spoolman_auto_create` is off by default and must be
+enabled separately before an unmatched parsed tag can create a Spoolman
+vendor, filament, spool, and native UID link.
 
 `rx_gain` accepts `18`, `23`, `33`, `38`, `43`, or `48` dB and defaults to
 `38` dB, the PN532 Type-A receiver default. Initialization writes both the
@@ -44,8 +49,9 @@ This add-on does not support PrusaTag/SLIX2.
 
 `auto_scan` defaults to `True`. After AFC successfully prepares a lane, the
 add-on performs a stationary read and then a bounded lane scan if needed.
-`scan_distance` defaults to 200 mm and is the maximum extra lane travel during
-that scan. It cannot exceed 200 mm. Zero keeps the stationary check only.
+`scan_distance` defaults to 400 mm and is the maximum forward lane travel
+during that scan. It cannot exceed 400 mm. Zero keeps the stationary check
+only.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
 the automatic scan. `scan_timeout` is the PN532 target-detection timeout.
 
@@ -105,3 +111,5 @@ Spoolman lookup is deliberately UID-first. Rich tag parsing is separate from
 this path, so a rich-read failure never discards a successfully read UID. An
 embedded spool ID is only a fallback when the UID is not already registered,
 and a mismatch between a registered UID and an embedded spool ID is rejected.
+See [Spoolman lookup and auto-create](SPOOLMAN.md) for the request order,
+legacy field compatibility, and persistent creation safeguards.

@@ -1,0 +1,61 @@
+﻿# Troubleshooting
+
+## Klipper does not start
+
+Confirm that the RFID-UART-HUB is the only MCU using the custom PN532 bridge
+firmware. The BoxTurtle AFC MCU remains on standard Klipper. Check the active
+`[mcu rfid]` UUID or serial-by-id path and verify that every
+`uart_channel` is unique.
+
+The add-on registers `afc_pn532:<lane>` as a virtual endstop. If another
+`[AFC_stepper <lane>]` section already has `homing_endstop_pins`, combine the
+values in one comma-separated option. A plain file or a missing reader section
+is not overwritten by the installer.
+
+## Reader status and static test
+
+```text
+RFID_HUB_INIT LANE=lane1
+RFID_HUB_STATUS
+RFID_HUB_READ LANE=lane1
+```
+
+`RFID_HUB_READ` never moves filament. Use Klipper's log at `debug: 3` or `4`
+for bridge frames, PN532 acknowledgements, and target details. Check the
+configured `rx_gain` against the supported values `18, 23, 33, 38, 43, 48`.
+The default is 38 dB, the PN532 Type-A default. Gain has a large effect on
+coupling distance, so test it with the tag and antenna in their final position.
+
+## Automatic scan does not start
+
+Automatic scanning is attached only to BoxTurtle lanes and only after a real
+AFC prep event. A restart alone does not scan an already loaded lane. The
+plugin skips motion when the printer is printing, paused, moving, using a
+direct hub, using a virtual hub, when a tool-loaded lane exists, or when the
+physical hub is occupied.
+
+The lane must have a matching `afc_pn532:<lane>` endstop in its
+`homing_endstop_pins`. The search moves forward by at most `scan_distance`,
+capped at 400 mm. It does not use `dist_hub` as a scan limit. Set
+`scan_distance: 0` for stationary reads only. A normal no-tag result returns
+the measured travel to the starting position.
+An error during homing or return leaves the lane state uncertain and requires a
+physical position check before another load.
+
+## Spoolman does not assign a lane
+
+Check that Moonraker has a working `[spoolman]` server and that the UID is
+linked to exactly one spool. Duplicate native tags or legacy extra fields are
+intentionally rejected. With lookup enabled, the log distinguishes a UID
+lookup miss from a rich tag parse failure. Auto-create requires
+`spoolman_auto_create: True` and a parsed material field. It never runs when
+`spoolman_lookup: False`.
+
+## Installation and updates
+
+The installer updates only its own checkout, symlinks the Klipper extension,
+and creates `afc_pn532.cfg` when missing. It does not restart Klipper. Existing
+configuration is preserved unless you explicitly approve a versioned merge.
+After changing the configuration, restart Klipper manually while the printer
+is idle.
+

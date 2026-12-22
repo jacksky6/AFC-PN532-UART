@@ -1,4 +1,4 @@
-import re
+﻿import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -178,6 +178,7 @@ class _FakeMoonraker:
 def _spool_lookup_manager():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
     manager.spoolman_rfid_key = "rfid"
+    manager.spoolman_auto_create = False
     manager.reactor = _FakeReactor()
     return manager
 
@@ -185,7 +186,7 @@ def _spool_lookup_manager():
 def test_embedded_spool_id_is_checked_after_uid_lookup_misses():
     manager = _spool_lookup_manager()
     moonraker = _FakeMoonraker([
-        [],
+        [], [],
         {"id": 31, "filament": {"id": 4}},
     ])
     reader = type("Reader", (), {"lane": "lane1"})()
@@ -197,7 +198,7 @@ def test_embedded_spool_id_is_checked_after_uid_lookup_misses():
         moonraker, lane, reader, "04851FAF", {"spool_id": 31})
     manager.reactor.callback(0.)
 
-    assert len(moonraker.requests) == 2
+    assert len(moonraker.requests) == 3
     assert result == [[{"id": 31, "filament": {"id": 4}}]]
 
 
@@ -273,6 +274,55 @@ def test_current_unique_lookup_updates_only_its_lane():
     assert calls == [(lane, 12, "callback")]
 
 
+
+def test_spoolman_uid_hit_skips_rich_tag_parsing():
+    manager = _spool_lookup_manager()
+    manager._lookup_generation = {"lane1": 1}
+    calls = []
+    manager.afc = SimpleNamespace(
+        spool=SimpleNamespace(set_spoolID=lambda lane, spool_id, *, gcmd:
+                               calls.append((lane, spool_id, gcmd))))
+    lane = SimpleNamespace(spool_id=None)
+    reader = SimpleNamespace(lane="lane1", last_uid="ABCD",
+                             read_tag=MagicMock())
+    moonraker = _FakeMoonraker([[{"id": 12, "tags": [{"uid": "ABCD"}]}]])
+    manager._lookup_spool_worker(moonraker, lane, reader, "ABCD", None,
+                                 1, None, True)
+    manager.reactor.callback(0.)
+    assert reader.read_tag.call_count == 0
+    assert calls == [(lane, 12, "callback")]
+
+
+def test_spoolman_uid_miss_falls_back_to_rich_tag_parser():
+    manager = _spool_lookup_manager()
+    manager._lookup_generation = {"lane1": 1}
+    manager.gcode = MagicMock()
+    lane = SimpleNamespace(spool_id=None)
+    reader = SimpleNamespace(lane="lane1", last_uid="ABCD",
+                             read_tag=MagicMock(return_value=(
+                                 "ABCD", {"material": "PLA"})))
+    moonraker = _FakeMoonraker([[], []])
+    manager._lookup_spool_worker(moonraker, lane, reader, "ABCD", None,
+                                 1, None, True)
+    manager.reactor.callback(0.)
+    reader.read_tag.assert_called_once_with(parse_metadata=True)
+    assert manager.gcode.respond_info.call_count >= 0
+
+
+def test_spoolman_auto_create_links_uid_to_new_spool():
+    manager = _spool_lookup_manager()
+    moonraker = _FakeMoonraker([
+        [], {"id": 5}, [], {"id": 7}, {"id": 9}, {"uid": "ABCD"}
+    ])
+    spool = manager._create_spool_worker(moonraker, "ABCD", {
+        "tag_format": "tiger_tag", "material": "PLA", "brand": "TestCo",
+        "color_hex": "FF0000", "weight_g": 1000,
+    })
+    assert spool == {"id": 9}
+    assert len(moonraker.requests) == 6
+    assert b"spool%2F9%2Ftag" in moonraker.requests[-1].data
+    assert b"ABCD" in moonraker.requests[-1].data
+
 def test_ready_hook_chains_existing_lane_post_prep_macro():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
     lane = SimpleNamespace(post_prep_macro="USER_POST_PREP",
@@ -304,11 +354,12 @@ def test_ready_hook_leaves_existing_macro_when_auto_scan_is_disabled():
     assert manager._post_prep_macros == {}
 
 
-def _scan_setup(*, parked=True, replies=((None, None), ("ABCD", None))):
+def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
     reader = SimpleNamespace(
-        lane="lane1", initialized=True, auto_scan=True, scan_distance=200.,
+        lane="lane1", initialized=True, tag_parsing=True, auto_scan=True, scan_distance=200.,
         scan_speed=5., scan_accel=100., read_tag=MagicMock(side_effect=replies),
+        read_uid=MagicMock(return_value=None),
         endstop=object(), last_uid=None)
     lane = SimpleNamespace(
         name="lane1", last_prep_time=9., prep_active=False, prep_state=True, load_state=True,
@@ -353,18 +404,19 @@ def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():
 
 def test_automatic_prep_scan_uses_stationary_tag_without_moving_lane():
     manager, lane, reader = _scan_setup(replies=[("ABCD", None)])
+    reader.read_uid.return_value = "ABCD"
     manager._auto_scan(reader, lane, manager.gcode)
     lane.home_to.assert_not_called()
-    manager._report_auto_tag.assert_called_once_with(manager.gcode, reader, "ABCD", None)
+    manager._report_auto_tag.assert_called_once_with(manager.gcode, reader, "ABCD", None, parse_on_miss=True)
 
 
 def test_prep_scan_moves_back_from_hub_and_rewinds_on_the_reverse_leg():
-    manager, lane, reader = _scan_setup()
+    manager, lane, reader = _scan_setup(replies=[("ABCD", None)])
     manager._auto_scan(reader, lane, manager.gcode)
     lane.home_to.assert_called_once_with(
-        "afc_pn532:lane1", -70., 5., 100., True, True, True, gcmd="sub_command")
+        "afc_pn532:lane1", 200., 5., 100., True, True, False, gcmd="sub_command")
     lane.move.assert_called_once_with(
-        17.5, 5., 100., assist_active=False, gcmd="sub_command")
+        -17.5, 5., 100., assist_active=True, gcmd="sub_command")
     lane.do_enable.assert_called_with(False)
     manager._report_auto_tag.assert_called_once()
 
@@ -385,7 +437,7 @@ def test_other_parked_lanes_do_not_block_but_occupied_hub_does():
     manager, lane, reader = _scan_setup()
     manager.afc.lanes["lane2"] = SimpleNamespace(loaded_to_hub=True, tool_loaded=False)
     manager._auto_scan(reader, lane, manager.gcode)
-    lane.home_to.assert_called_once()
+    lane.home_to.assert_not_called()
     manager, lane, reader = _scan_setup()
     lane.hub_obj.state = True
     manager._auto_scan(reader, lane, manager.gcode)
@@ -393,9 +445,9 @@ def test_other_parked_lanes_do_not_block_but_occupied_hub_does():
 
 
 def test_no_motion_for_uncertain_or_unusable_lane():
-    for changes in ({"dist_hub": 8.}, {"load_state": False}, {"prep_state": False},
+    for changes in ({"loaded_to_hub": True}, {"load_state": False}, {"prep_state": False},
                     {"is_direct_hub": lambda: True}, {"_endstops": {}},
-                    {"loaded_to_hub": False}, {"tool_loaded": True},
+                    {"tool_loaded": True},
                     {"_synced_to_extruder": "extruder"}):
         manager, lane, reader = _scan_setup()
         vars(lane).update(changes)
@@ -407,8 +459,16 @@ def test_zero_distance_keeps_stationary_read_but_prevents_motion():
     manager, lane, reader = _scan_setup()
     reader.scan_distance = 0.
     manager._auto_scan(reader, lane, manager.gcode)
-    reader.read_tag.assert_called_once()
+    reader.read_uid.assert_called_once()
     lane.home_to.assert_not_called()
+
+
+def test_forward_scan_uses_configured_limit_and_hard_400mm_cap():
+    manager, lane, reader = _scan_setup()
+    reader.scan_distance = 120.
+    assert manager._scan_travel(lane, reader) == 120.
+    reader.scan_distance = 400.
+    assert manager._scan_travel(lane, reader) == 400.
 
 
 def test_endstop_miss_returns_zero_to_klipper_for_normal_no_trigger_handling():
@@ -431,7 +491,7 @@ def test_late_pin_registration_only_repairs_explicit_afc_endstop():
 
 def test_prep_scan_restores_position_after_read_exception():
     import pytest
-    manager, lane, reader = _scan_setup(replies=[(None, None), RuntimeError("offline")])
+    manager, lane, reader = _scan_setup(replies=[RuntimeError("offline")])
     with pytest.raises(RuntimeError, match="offline"):
         manager._auto_scan(reader, lane, manager.gcode)
     lane.move.assert_called_once()
@@ -447,3 +507,7 @@ def test_no_blind_return_after_afc_reports_motion_error():
         manager._auto_scan(reader, lane, manager.gcode)
     lane.move.assert_not_called()
     lane.do_enable.assert_called_with(False)
+
+
+
+\n

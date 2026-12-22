@@ -21,6 +21,8 @@ older UART branches or unrelated upstream branches.
 - Match native Spoolman tags and legacy UID fields without assigning ambiguous
   or conflicting results.
 - Discard delayed Spoolman replies after a newer read or manual lane change.
+- Keep UID lookup, rich parsing, and optional record creation as separate stages.
+- Keep all Spoolman HTTP work in AFC's background writer queue.
 - Do not add EMU, I2C, SPI, USB-serial, or tag-writing support.
 
 ## Tests
@@ -39,8 +41,8 @@ The tests cover MCU command confirmation, RX ordering, buffer isolation,
 fragmentation, timeouts, queue limits, shutdown, recovery, exact Spoolman UID
 matching, and rich tag parser behavior.
 The tests use fake Klipper/AFC objects and do not establish hardware timing,
-tag read range, physical return accuracy, or CAN/USB load. Those properties
-must be reported separately from unit-test results.
+tag read range, physical return accuracy, Spoolman server behavior, or CAN/USB
+load. Those properties must be reported separately from unit-test results.
 
 ## Reader configuration
 
@@ -49,6 +51,15 @@ file is missing. Existing user files are preserved. There are currently no
 historical configuration snapshots in this repository, so an older config is
 not migrated automatically. If a migration is added later, include a baseline
 and tests that cover user values, omissions, custom sections, and lane count.
+
+## Documentation layout
+
+Keep user-facing details in separate documents so configuration changes remain
+reviewable. `CONFIGURATION.md` describes keys and commands, `AUTOMATIC_SCANNING.md`
+describes lane motion, `SPOOLMAN.md` describes UID lookup and optional record
+creation, `TAG_FORMATS.md` describes parser coverage, and `TROUBLESHOOTING.md`
+describes diagnosis. Update the matching document in the same commit as a
+behavior change.
 
 ## Commit practice
 

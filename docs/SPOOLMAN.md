@@ -1,0 +1,66 @@
+# Spoolman integration
+
+Spoolman support is optional. AFC remains the owner of the lane assignment and
+this add-on only calls AFC's `set_spoolID(..., gcmd="callback")` after a safe,
+unique result. Network requests run through AFC's Moonraker writer queue. No
+request runs on Klipper's reactor thread.
+
+## Configuration
+
+```ini
+[afc_pn532]
+spoolman_lookup: True
+spoolman_auto_create: False
+spoolman_rfid_key: rfid
+```
+
+`spoolman_lookup` controls UID lookup and assignment. When it is `False`, the
+reader goes directly to the configured tag parser and does not contact
+Spoolman. `spoolman_auto_create` has no effect while lookup is disabled. It is
+`False` by default because creating a database record is a persistent action.
+
+## UID-first lookup
+
+With lookup enabled, the sequence is:
+
+1. Read and normalize the PN532 UID.
+2. Query Spoolman's native `/v1/spool?tag=<UID>` endpoint.
+3. Fall back to the complete spool list when the server does not implement the
+   native filter or when AFC/Happy Hare legacy extra fields are used.
+4. Assign the lane only for exactly one matching spool.
+5. Skip rich tag parsing when that unique match exists.
+6. On a miss, read the tag memory and parse supported metadata. The UID is
+   preserved if the memory read or parser fails.
+
+Native Spoolman tags and the configured extra field are compared after removing
+separators and upper-casing hex digits. The compatibility fallback also checks
+`rfid_tag` and `rfid` fields, including JSON arrays and comma-separated values.
+Duplicate, conflicting, stale, or failed matches never overwrite the current
+lane assignment. A delayed reply is discarded if a newer read, tag removal, or
+manual spool change occurred first.
+
+## Optional record creation
+
+With `spoolman_auto_create: True`, an unmatched parsed tag with a material may
+create a vendor, filament type, and spool. The UID is linked with Spoolman's
+native `POST /v1/spool/<id>/tag` API. Existing vendors and filament types are
+reused when their material, vendor, and color match. The default density is
+1.24 g/cm? and the default diameter is 1.75 mm when the tag does not provide
+those values. Tag weight is used as both initial and remaining weight when
+available.
+
+A missing material, invalid Spoolman response, duplicate UID, unavailable
+server, or failed tag link stops creation. A failure never changes the AFC
+lane's current spool. Creation is not retried automatically and it does not
+write anything back to the physical tag.
+
+Embedded positive `spool_id` or `spoolman_id` values are checked only after a
+UID lookup misses. The referenced Spoolman record must exist. A conflicting
+embedded ID is rejected when the UID already belongs to another record.
+
+## AFC compatibility
+
+AFC's current Spoolman implementation remains responsible for fetching filament
+settings, validating remaining weight, updating lane data, and saving the lane
+assignment. This add-on does not patch AFC, replace its Moonraker client, or
+maintain a second spool cache. See the [AFC Spoolman documentation](https://www.afcproject.dev/features/spoolman.html?h=spoolman).
