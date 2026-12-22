@@ -80,11 +80,15 @@ fixed for this reader implementation and is not exposed as a configuration
 option. If an existing `afc_pn532.cfg` contains `scan_timeout`, remove that
 line manually before restarting Klipper.
 
-`debug` accepts levels from 0 through 4. Level 1 logs high-level scan and deep
-tag-read phases to `klippy.log` and mirrors those summaries to the Fluidd or
-Mainsail console. Levels 2 through 4 keep diagnostics in `klippy.log`, with
-higher levels adding UART and PN532 protocol details. Level 0 suppresses
-optional diagnostics while errors and warnings remain logged.
+`debug` accepts cumulative levels from 0 through 4. Level 0 suppresses optional
+debug details while warnings and errors remain logged. Level 1 records basic
+scan and tag-read summaries in `klippy.log` and mirrors selected summaries to
+the Fluidd or Mainsail console. Level 2 includes level 1 and adds AFC scan
+decisions and movement details in `klippy.log`. Level 3 includes levels 1 and 2
+and adds PN532 probe and protocol diagnostics. Level 4 includes levels 1 through
+3 and adds detailed PN532 transactions and low-level UART frame diagnostics.
+Only selected level-1 summaries are mirrored to the web console. Normal command
+responses may still appear there at any level.
 
 Reader startup initialization results are buffered while the MCU connection is
 being established, then reported shortly after Klippy reaches ready so

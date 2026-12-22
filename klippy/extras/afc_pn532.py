@@ -331,9 +331,12 @@ class AFCPN532Reader:
     def read_uid(self):
         if not self.initialized:
             raise AFCPN532Error('reader is not initialized')
+        self._debug_log(2, 'UID read started timeout=%.3fs',
+                        self.scan_timeout + .1)
         uid = self.driver.read_tag(timeout=self.scan_timeout + .1)
         self.present = uid is not None
         self.last_uid = uid
+        self._debug_log(2, 'UID read result=%s', uid or '-')
         return uid
 
     def read_tag(self, parse_metadata=None):
@@ -914,6 +917,10 @@ class AFCPN532Manager:
         if not travel:
             logger.info('[afc_pn532 %s] no safe travel for a moving scan', reader.lane)
             return
+        self._debug_report(
+            reader, gcmd,
+            'stationary read missed; moving scan distance=%.1f speed=%.1f accel=%.1f' %
+            (abs(travel), reader.scan_speed, reader.scan_accel), level=2)
         drive = lane.drive_stepper or lane
         # The callback holds the G-code mutex. AFC must not acquire it again.
         drive.do_enable(True)
@@ -923,6 +930,9 @@ class AFCPN532Manager:
                 reader.scan_accel, True, True, travel < 0., gcmd='sub_command')
             if error or not math.isfinite(moved) or abs(moved) > abs(travel) + .1:
                 raise AFCPN532Error('homing failed, check lane position before continuing')
+            self._debug_report(
+                reader, gcmd,
+                'moving scan completed homed=%s moved=%.2f' % (homed, moved), level=2)
             try:
                 if homed:
                     detected = reader.last_uid
