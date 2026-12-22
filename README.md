@@ -15,7 +15,7 @@ AFC source files and does not require Happy Hare.
 - The configuration template maps a standard four-lane BoxTurtle to UART
   channels 0-3. Remove or edit sections for other lane counts and names.
 - Spoolman UID lookup, supported rich-tag parsing, and AFC lane assignment.
-- Optional, bounded filament motion scanning through an AFC virtual endstop.
+- Automatic, bounded lane scanning after successful AFC preparation.
 
 I2C, SPI, host USB-to-TTL serial adapters, EMU, reader sharing, tag writing,
 and ISO 15693 / SLIX2 are outside this project's scope.
@@ -34,6 +34,7 @@ bridge's hardware UART ports.
 
 - [Installation](docs/INSTALLATION.md)
 - [Configuration and commands](docs/CONFIGURATION.md)
+- [Automatic post-prep scanning](docs/AUTOMATIC_SCANNING.md)
 - [Development and testing](docs/DEVELOPMENT.md)
 - [Source attribution](docs/SOURCE_ATTRIBUTION.md)
 
@@ -42,6 +43,6 @@ bridge's hardware UART ports.
 The software includes unit tests for the PN532 protocol, MCU bridge transport,
 Spoolman matching, UID preservation during rich reads, and supported tag
 parsing. It has not yet been validated on a physical BoxTurtle installation as
-part of this repository work. Confirm the reader wiring, Spoolman mapping, and
-lane travel limits before enabling motion scanning. Motion scanning remains
-disabled by default.
+part of this repository work. Confirm the reader wiring and lane travel limits
+before relying on automatic post-prep scanning. Automatic scanning is enabled
+by default and can be disabled with `auto_scan: False`.

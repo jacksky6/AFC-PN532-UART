@@ -1,6 +1,7 @@
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
@@ -21,7 +22,8 @@ def test_registered_gcode_names_are_safe_for_klipper_parser():
     manager = AFCPN532Manager(config)
     names = {call.args[0] for call in manager.gcode.register_command.call_args_list}
     assert names == {
-        "RFID_HUB_INIT", "RFID_HUB_READ", "RFID_HUB_SCAN", "RFID_HUB_STATUS"}
+        "RFID_HUB_INIT", "RFID_HUB_READ", "RFID_HUB_STATUS",
+        "_RFID_HUB_POST_PREP"}
     command_pattern = re.compile(r"([A-Z_]+|[A-Z*])")
 
     def parsed_command(line):
@@ -269,3 +271,179 @@ def test_current_unique_lookup_updates_only_its_lane():
     manager._apply_spool_result(lane, reader, "ABCD", [{"id": 12}], 1, None)
 
     assert calls == [(lane, 12, "callback")]
+
+
+def test_ready_hook_chains_existing_lane_post_prep_macro():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    lane = SimpleNamespace(post_prep_macro="USER_POST_PREP",
+                           unit_obj=SimpleNamespace(type="Box_Turtle"))
+    manager.afc = SimpleNamespace(
+        lanes={"lane1": lane},
+        function=SimpleNamespace(
+            check_macro_present=lambda name: name == "USER_POST_PREP"))
+    manager.readers = {"lane1": SimpleNamespace(auto_scan=True)}
+    manager._post_prep_macros = {}
+
+    manager._install_post_prep_hooks()
+
+    assert lane.post_prep_macro == "_RFID_HUB_POST_PREP"
+    assert manager._post_prep_macros == {"lane1": "USER_POST_PREP"}
+
+
+def test_ready_hook_leaves_existing_macro_when_auto_scan_is_disabled():
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    lane = SimpleNamespace(post_prep_macro="USER_POST_PREP",
+                           unit_obj=SimpleNamespace(type="Box_Turtle"))
+    manager.afc = SimpleNamespace(lanes={"lane1": lane}, function=SimpleNamespace())
+    manager.readers = {"lane1": SimpleNamespace(auto_scan=False)}
+    manager._post_prep_macros = {}
+
+    manager._install_post_prep_hooks()
+
+    assert lane.post_prep_macro == "USER_POST_PREP"
+    assert manager._post_prep_macros == {}
+
+
+def _scan_setup(*, parked=True, replies=((None, None), ("ABCD", None))):
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    reader = SimpleNamespace(
+        lane="lane1", initialized=True, auto_scan=True, scan_distance=200.,
+        scan_speed=5., scan_accel=100., read_tag=MagicMock(side_effect=replies),
+        endstop=object(), last_uid=None)
+    lane = SimpleNamespace(
+        name="lane1", last_prep_time=9., prep_active=False, prep_state=True, load_state=True,
+        loaded_to_hub=parked, load_to_hub=parked, dist_hub=80., tool_loaded=False,
+        unit_obj=SimpleNamespace(type="Box_Turtle"), is_direct_hub=lambda: False,
+        hub_obj=SimpleNamespace(switch_pin="pin", is_virtual_pin=lambda: False, state=False),
+        drive_stepper=None, do_enable=MagicMock(), move=MagicMock(),
+        home_to=MagicMock(return_value=(True, 17.5, False)),
+        _endstops={"afc_pn532:lane1": (reader.endstop, "lane1_lane1")})
+    manager.afc = SimpleNamespace(
+        lanes={"lane1": lane}, run_script=MagicMock(), current=None,
+        function=SimpleNamespace(is_printing=lambda **kw: False,
+                                 in_print=lambda: False, is_paused=lambda: False))
+    manager.readers = {"lane1": reader}
+    manager._post_prep_macros = {"lane1": "USER_POST_PREP"}
+    manager._pending_scans = {}
+    manager.reactor = MagicMock()
+    manager.reactor.monotonic.return_value = 10.
+    manager.printer = MagicMock()
+    manager.printer.is_shutdown.return_value = False
+    manager.gcode = MagicMock()
+    manager.gcode.get_mutex.return_value.test.return_value = False
+    manager.spoolman_lookup = False
+    manager._report_auto_tag = MagicMock()
+    return manager, lane, reader
+
+
+def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():
+    manager, lane, reader = _scan_setup()
+    gcmd = MagicMock()
+    gcmd.get.return_value = "lane1"
+    lane.prep_active = True
+    manager.cmd_post_prep(gcmd)
+    manager.afc.run_script.assert_called_once_with("USER_POST_PREP LANE=lane1", gcmd=gcmd)
+    callback = manager.reactor.register_timer.call_args.args[0]
+    assert callback(10.) > 10.
+    reader.read_tag.assert_not_called()
+    lane.prep_active = False
+    assert callback(11.) == manager.reactor.NEVER
+    lane.home_to.assert_called_once()
+
+
+def test_automatic_prep_scan_uses_stationary_tag_without_moving_lane():
+    manager, lane, reader = _scan_setup(replies=[("ABCD", None)])
+    manager._auto_scan(reader, lane, manager.gcode)
+    lane.home_to.assert_not_called()
+    manager._report_auto_tag.assert_called_once_with(manager.gcode, reader, "ABCD", None)
+
+
+def test_prep_scan_moves_back_from_hub_and_rewinds_on_the_reverse_leg():
+    manager, lane, reader = _scan_setup()
+    manager._auto_scan(reader, lane, manager.gcode)
+    lane.home_to.assert_called_once_with(
+        "afc_pn532:lane1", -70., 5., 100., True, True, True, gcmd="sub_command")
+    lane.move.assert_called_once_with(
+        17.5, 5., 100., assist_active=False, gcmd="sub_command")
+    lane.do_enable.assert_called_with(False)
+    manager._report_auto_tag.assert_called_once()
+
+
+def test_scan_from_load_respects_shorter_user_window_and_returns_on_miss():
+    manager, lane, reader = _scan_setup(parked=False)
+    reader.scan_distance = 30.
+    lane.home_to.return_value = (False, 30., False)
+    manager._auto_scan(reader, lane, manager.gcode)
+    lane.home_to.assert_called_once_with(
+        "afc_pn532:lane1", 30., 5., 100., True, True, False, gcmd="sub_command")
+    lane.move.assert_called_once_with(
+        -30., 5., 100., assist_active=True, gcmd="sub_command")
+    manager._report_auto_tag.assert_not_called()
+
+
+def test_other_parked_lanes_do_not_block_but_occupied_hub_does():
+    manager, lane, reader = _scan_setup()
+    manager.afc.lanes["lane2"] = SimpleNamespace(loaded_to_hub=True, tool_loaded=False)
+    manager._auto_scan(reader, lane, manager.gcode)
+    lane.home_to.assert_called_once()
+    manager, lane, reader = _scan_setup()
+    lane.hub_obj.state = True
+    manager._auto_scan(reader, lane, manager.gcode)
+    lane.home_to.assert_not_called()
+
+
+def test_no_motion_for_uncertain_or_unusable_lane():
+    for changes in ({"dist_hub": 8.}, {"load_state": False}, {"prep_state": False},
+                    {"is_direct_hub": lambda: True}, {"_endstops": {}},
+                    {"loaded_to_hub": False}, {"tool_loaded": True},
+                    {"_synced_to_extruder": "extruder"}):
+        manager, lane, reader = _scan_setup()
+        vars(lane).update(changes)
+        manager._auto_scan(reader, lane, manager.gcode)
+        lane.home_to.assert_not_called()
+
+
+def test_zero_distance_keeps_stationary_read_but_prevents_motion():
+    manager, lane, reader = _scan_setup()
+    reader.scan_distance = 0.
+    manager._auto_scan(reader, lane, manager.gcode)
+    reader.read_tag.assert_called_once()
+    lane.home_to.assert_not_called()
+
+
+def test_endstop_miss_returns_zero_to_klipper_for_normal_no_trigger_handling():
+    from extras.afc_pn532 import AFCPN532Endstop
+    reader = MagicMock()
+    endstop = AFCPN532Endstop(reader)
+    assert endstop.home_wait(1.) == 0.
+    reader.stop_probe.assert_called_once()
+
+
+def test_late_pin_registration_only_repairs_explicit_afc_endstop():
+    manager, lane, reader = _scan_setup()
+    lane._endstops = {}
+    lane._extra_homing_pins = {"afc_pn532:lane1"}
+    lane._add_endstop = MagicMock()
+    manager._install_post_prep_hooks()
+    lane._add_endstop.assert_called_once_with(
+        "afc_pn532:lane1", None, "lane1", mcu_endstop=reader.endstop)
+
+
+def test_prep_scan_restores_position_after_read_exception():
+    import pytest
+    manager, lane, reader = _scan_setup(replies=[(None, None), RuntimeError("offline")])
+    with pytest.raises(RuntimeError, match="offline"):
+        manager._auto_scan(reader, lane, manager.gcode)
+    lane.move.assert_called_once()
+    lane.do_enable.assert_called_with(False)
+    manager._report_auto_tag.assert_not_called()
+
+
+def test_no_blind_return_after_afc_reports_motion_error():
+    import pytest
+    manager, lane, reader = _scan_setup()
+    lane.home_to.return_value = (False, 0., True)
+    with pytest.raises(Exception, match="check lane position"):
+        manager._auto_scan(reader, lane, manager.gcode)
+    lane.move.assert_not_called()
+    lane.do_enable.assert_called_with(False)

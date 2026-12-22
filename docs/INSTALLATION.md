@@ -83,6 +83,11 @@ option. The `[mcu rfid]` section is active for CAN and contains a UUID
 placeholder that must be replaced. For USB, replace its CAN options with a
 serial-by-id path.
 
+Automatic scanning is enabled by default after AFC successfully prepares a
+lane. The plugin chains any existing lane `post_prep_macro` before scanning.
+No user macro edit is required. See [Automatic post-prep scanning](AUTOMATIC_SCANNING.md)
+for the motion guards, distance limit, and disable option.
+
 The installer copies the template only when `afc_pn532.cfg` is missing. An
 existing configuration is preserved during reinstall. This project currently
 ships no configuration history snapshots, so older or unversioned files are
@@ -97,7 +102,7 @@ The file is outside the AFC-managed directory. Add an explicit include for it:
 
 Klipper resolves the merged lane and endstop configuration when loading the
 complete printer configuration. AFC's ordinary homing remains on its selected
-endstop because the PN532 virtual endstop is only chosen explicitly.
+endstop. The PN532 virtual endstop is selected only by the automatic scan.
 
 Restart the Klipper service manually when the printer is idle and your
 configuration is ready. The installer never prompts for or performs a restart.

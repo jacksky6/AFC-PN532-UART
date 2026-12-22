@@ -6,6 +6,7 @@
 
 from collections import OrderedDict
 import json
+import math
 from urllib.parse import urlencode, urljoin
 from urllib.request import Request
 
@@ -15,11 +16,12 @@ from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
 MAX_SCAN_DISTANCE = 200.0
+SCAN_MARGIN = 10.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
 CMD_STATUS = 'RFID_HUB_STATUS'
-CMD_SCAN = 'RFID_HUB_SCAN'
+CMD_POST_PREP = '_RFID_HUB_POST_PREP'
 
 
 def _mifare_usable(blocks, requested_sectors, allow_partial):
@@ -200,9 +202,8 @@ class AFCPN532Endstop:
             self.reader.stop_probe()
         finally:
             self._completion = None
-        if not self._trigger_time:
-            raise self.printer.command_error(
-                'No PN532 tag detected on lane %s' % self.reader.lane)
+        # Klipper turns zero into the normal "No trigger on ..." result
+        # that AFC distinguishes from a homing/communication error.
         return self._trigger_time
 
 
@@ -232,6 +233,7 @@ class AFCPN532Reader:
         self.scan_distance = config.getfloat(
             'scan_distance', manager.default_scan_distance, minval=0.,
             maxval=MAX_SCAN_DISTANCE)
+        self.auto_scan = config.getboolean('auto_scan', manager.auto_scan)
         self.scan_speed = config.getfloat(
             'scan_speed', manager.default_scan_speed, above=0.)
         self.scan_accel = config.getfloat(
@@ -397,8 +399,11 @@ class AFCPN532Manager:
         self.gcode = self.printer.lookup_object('gcode')
         self.readers = OrderedDict()
         self._lookup_generation = {}
+        self._post_prep_macros = {}
+        self._pending_scans = {}
         self.afc = None
         self.spoolman_lookup = config.getboolean('spoolman_lookup', True)
+        self.auto_scan = config.getboolean('auto_scan', True)
         self.probe_poll_interval = config.getfloat('probe_poll_interval', .02,
                                                    above=0.)
         self.spoolman_rfid_key = config.get('spoolman_rfid_key', 'rfid')
@@ -407,7 +412,8 @@ class AFCPN532Manager:
         self.default_scan_timeout = config.getfloat(
             'scan_timeout', .35, above=0.)
         self.default_scan_distance = config.getfloat(
-            'scan_distance', 0., minval=0., maxval=MAX_SCAN_DISTANCE)
+            'scan_distance', MAX_SCAN_DISTANCE, minval=0.,
+            maxval=MAX_SCAN_DISTANCE)
         self.default_scan_speed = config.getfloat('scan_speed', 5., above=0.)
         self.default_scan_accel = config.getfloat(
             'scan_accel', 100., above=0.)
@@ -420,8 +426,7 @@ class AFCPN532Manager:
                                     desc='Read one AFC PN532 UID and resolve Spoolman')
         self.gcode.register_command(CMD_STATUS, self.cmd_status,
                                     desc='Show AFC PN532 UART reader status')
-        self.gcode.register_command(CMD_SCAN, self.cmd_scan,
-                                    desc='Move one AFC lane through its PN532 reader')
+        self.gcode.register_command(CMD_POST_PREP, self.cmd_post_prep)
         self.printer.register_event_handler('klippy:connect', self._handle_connect)
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
 
@@ -451,6 +456,43 @@ class AFCPN532Manager:
     def _handle_ready(self):
         if self.afc is None:
             self.afc = self.printer.lookup_object('AFC', None)
+        self._install_post_prep_hooks()
+
+    def _install_post_prep_hooks(self):
+        """Chain the existing lane macro into the automatic post-prep scan."""
+        if self.afc is None:
+            logger.warning('[afc_pn532] AFC is unavailable; automatic scans are disabled')
+            return
+        lanes = getattr(self.afc, 'lanes', {})
+        for lane_name, reader in self.readers.items():
+            if not reader.auto_scan:
+                continue
+            lane = lanes.get(lane_name)
+            if lane is None:
+                logger.warning(
+                    '[afc_pn532 %s] AFC lane is unavailable; automatic scan not attached',
+                    lane_name)
+                continue
+            unit_type = getattr(getattr(lane, 'unit_obj', None), 'type', '')
+            if unit_type.lower().replace('_', '') != 'boxturtle':
+                logger.warning('[afc_pn532 %s] automatic scan requires BoxTurtle', lane_name)
+                continue
+            if getattr(lane, 'post_prep_macro', None) == CMD_POST_PREP:
+                continue
+            # AFC creates raw endstops in section order. If its include
+            # came first, the PN532 pin chip did not exist at that time.
+            drive = getattr(lane, 'drive_stepper', None) or lane
+            key = 'afc_pn532:' + lane_name
+            if (key in getattr(drive, '_extra_homing_pins', ())
+                    and key not in drive._endstops):
+                drive._add_endstop(key, None, lane_name, mcu_endstop=reader.endstop)
+            previous = getattr(lane, 'post_prep_macro', None)
+            if (previous is not None
+                    and not self.afc.function.check_macro_present(previous)):
+                previous = None
+            self._post_prep_macros[lane_name] = previous
+            lane.post_prep_macro = CMD_POST_PREP
+            logger.info('[afc_pn532 %s] automatic post-prep scan attached', lane_name)
 
     def initialize_all(self):
         for reader in self.readers.values():
@@ -494,64 +536,134 @@ class AFCPN532Manager:
         if self.spoolman_lookup:
             self.lookup_spool(reader, uid, metadata)
 
-    def cmd_scan(self, gcmd):
-        """Optionally move one idle AFC lane through its configured reader."""
-        reader = self._reader_from_gcmd(gcmd)
-        if reader.scan_distance <= 0.:
-            raise gcmd.error('%s has scan_distance=0; enable bounded scanning in its config'
-                             % reader.lane)
+    def cmd_post_prep(self, gcmd):
+        lane_name = gcmd.get('LANE', None)
+        reader = self.readers.get(lane_name)
+        if reader is None:
+            raise gcmd.error('unknown AFC PN532 lane %s' % lane_name)
         afc = self.afc or self.printer.lookup_object('AFC', None)
-        lane = getattr(afc, 'lanes', {}).get(reader.lane) if afc else None
+        lane = getattr(afc, 'lanes', {}).get(lane_name) if afc else None
         if lane is None:
-            raise gcmd.error('AFC lane %s is not available' % reader.lane)
-        if afc.function.is_printing(check_movement=True):
-            raise gcmd.error('AFC PN532 scan requires an idle printer')
-        if getattr(lane, 'loaded_to_hub', False):
-            raise gcmd.error('lane %s is already loaded to the hub' % reader.lane)
-        if not getattr(lane, 'raw_load_state', False):
-            raise gcmd.error('lane %s must have filament present at its LOAD sensor'
-                             % reader.lane)
-        if not reader.initialized:
-            raise gcmd.error('reader %s is not initialized' % reader.lane)
+            raise gcmd.error('AFC lane %s is not available' % lane_name)
+        self.afc = afc
 
-        # AFC's lane move API owns selector and assist handling. The extra
-        # endstop must be listed in homing_endstop_pins for this lane.
-        drive = getattr(lane, 'drive_stepper', None) or lane
-        endstop = 'afc_pn532:%s' % reader.lane
-        moved = 0.
-        homed = False
-        error = False
-        restore_error = None
+        previous = self._post_prep_macros.get(lane_name)
+        if previous:
+            afc.run_script('%s LANE=%s' % (previous, lane_name), gcmd=gcmd)
+        # AFC still owns the prep mutex and may run TD-1 after this hook.
+        # Only an actual prep callback may schedule a move.
+        if reader.auto_scan and lane.prep_active:
+            self._schedule_scan(reader, lane)
+
+    def _schedule_scan(self, reader, lane):
+        deadline = self.reactor.monotonic() + 15.
+        prep_time = lane.last_prep_time
+        previous = self._pending_scans.pop(reader.lane, None)
+        if previous is not None:
+            self.reactor.unregister_timer(previous)
+
+        def run(eventtime):
+            if (eventtime < deadline and not self.printer.is_shutdown()
+                    and lane.last_prep_time == prep_time
+                    and not self.afc.function.in_print()
+                    and not self.afc.function.is_paused()):
+                mutex = self.gcode.get_mutex()
+                if (mutex.test() or self.afc.function.is_printing(check_movement=True)
+                        or any(item.prep_active for item in self.afc.lanes.values())):
+                    return eventtime + .25
+                self._pending_scans.pop(reader.lane, None)
+                self.reactor.unregister_timer(timer)
+                try:
+                    with mutex:
+                        self._auto_scan(reader, lane, self.gcode)
+                except Exception as exc:
+                    logger.error('[afc_pn532 %s] automatic scan failed: %s',
+                                 reader.lane, exc)
+                    self.gcode.respond_info('[afc_pn532 %s] scan failed: %s'
+                                            % (reader.lane, exc))
+                return self.reactor.NEVER
+            self._pending_scans.pop(reader.lane, None)
+            self.reactor.unregister_timer(timer)
+            return self.reactor.NEVER
+
+        timer = self.reactor.register_timer(run, self.reactor.monotonic() + .25)
+        self._pending_scans[reader.lane] = timer
+
+    def _scan_travel(self, lane, reader):
+        # loaded_to_hub means parked BEFORE the merge. Several lanes can
+        # be parked simultaneously. Never advance beyond that parking point.
+        hub = lane.hub_obj
+        if (not hub or not getattr(hub, 'switch_pin', None)
+                or hub.is_virtual_pin() or hub.state
+                or self.afc.current or lane.load_to_hub != lane.loaded_to_hub
+                or not lane.prep_state or not lane.load_state
+                or any(item.tool_loaded or getattr(item, 'prep_active', False)
+                       for item in self.afc.lanes.values())):
+            return 0.
+        drive = lane.drive_stepper or lane
+        key = 'afc_pn532:' + reader.lane
+        if (getattr(drive, '_synced_to_extruder', None)
+                or getattr(drive, '_manual_axis_pos', 0.) != 0.
+                or getattr(drive, '_endstops', {}).get(key, (None,))[0] is not reader.endstop):
+            logger.warning('[afc_pn532 %s] check drive state and homing_endstop_pins',
+                           reader.lane)
+            return 0.
+        if not lane.dist_hub or not math.isfinite(lane.dist_hub):
+            return 0.
+        limit = min(reader.scan_distance, lane.dist_hub - SCAN_MARGIN)
+        if not math.isfinite(limit) or limit <= 0.:
+            return 0.
+        return -limit if lane.loaded_to_hub else limit
+
+    def _auto_scan(self, reader, lane, gcmd):
+        if (not reader.initialized or not lane.load_state or not lane.prep_state
+                or lane.tool_loaded or lane.is_direct_hub()
+                or self.afc.function.is_printing(check_movement=True)):
+            return
+        uid, metadata = reader.read_tag()
+        if uid:
+            self._report_auto_tag(gcmd, reader, uid, metadata)
+            return
+
+        travel = self._scan_travel(lane, reader)
+        if not travel:
+            logger.info('[afc_pn532 %s] no safe travel for a moving scan', reader.lane)
+            return
+        drive = lane.drive_stepper or lane
+        # The callback holds the G-code mutex. AFC must not acquire it again.
+        drive.do_enable(True)
         try:
             homed, moved, error = drive.home_to(
-                endstop, reader.scan_distance, reader.scan_speed,
-                reader.scan_accel, True, True, False)
-            if error:
-                raise gcmd.error('PN532 scan failed while moving lane %s' % reader.lane)
-            uid, metadata = reader.read_tag()
+                'afc_pn532:' + reader.lane, travel, reader.scan_speed,
+                reader.scan_accel, True, True, travel < 0., gcmd='sub_command')
+            if error or not math.isfinite(moved) or abs(moved) > abs(travel) + .1:
+                raise AFCPN532Error('homing failed, check lane position before continuing')
+            try:
+                if homed:
+                    detected = reader.last_uid
+                    uid, metadata = reader.read_tag()
+                    if detected and uid and _uid_normalize(detected) != _uid_normalize(uid):
+                        raise AFCPN532Error('tag changed after the probe stopped')
+                    if detected and not uid:
+                        uid = reader.last_uid = detected
+            finally:
+                # AFC returns an absolute distance on a hit and may return
+                # a signed distance on a normal full-travel miss.
+                if moved:
+                    if self.printer.is_shutdown() or not lane.prep_state or not lane.load_state:
+                        raise AFCPN532Error('sensor or shutdown during scan, check lane position')
+                    lane.move(-math.copysign(moved, travel), reader.scan_speed,
+                              reader.scan_accel, assist_active=travel > 0.,
+                              gcmd='sub_command')
         finally:
-            # Return to the pre-scan position even when the tag read or homing
-            # reports an error. AFC's one-dimensional lane API accepts a plain
-            # reverse move for this bounded correction.
-            if moved:
-                try:
-                    lane.move(-abs(moved), reader.scan_speed, reader.scan_accel,
-                              assist_active=False)
-                except Exception as exc:
-                    restore_error = exc
-                    logger.error('[afc_pn532 %s] could not restore scan position: %s',
-                                 reader.lane, exc)
-        if restore_error is not None:
-            raise gcmd.error('PN532 scan could not restore lane %s to its start position: %s'
-                             % (reader.lane, restore_error))
-        if not homed:
-            gcmd.respond_info('[afc_pn532 %s] no tag within %.1f mm' %
-                              (reader.lane, reader.scan_distance))
-            return
-        if uid is None:
-            gcmd.respond_info('[afc_pn532 %s] tag presence ended without a UID' %
-                              reader.lane)
-            return
+            drive.do_enable(False)
+        if uid:
+            self._report_auto_tag(gcmd, reader, uid, metadata)
+        else:
+            logger.info('[afc_pn532 %s] no readable tag within %.1f mm',
+                        reader.lane, abs(travel))
+
+    def _report_auto_tag(self, gcmd, reader, uid, metadata):
         gcmd.respond_info('[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         self._report_tag_metadata(gcmd, reader, metadata)
         if self.spoolman_lookup:

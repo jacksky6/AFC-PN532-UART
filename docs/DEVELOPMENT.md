@@ -15,7 +15,8 @@ older UART branches or unrelated upstream branches.
 - Apply a completed background Spoolman lookup with AFC's
   `set_spoolID(..., gcmd="callback")` API.
 - Keep network requests off the Klipper reactor thread.
-- Keep all scan moves bounded and opt-in.
+- Keep automatic post-prep lane scans bounded and guard shared-hub occupancy.
+- Chain the configured AFC post-prep macro before the PN532 scan.
 - Preserve a successfully read UID when rich tag capture or parsing fails.
 - Match native Spoolman tags and legacy UID fields without assigning ambiguous
   or conflicting results.

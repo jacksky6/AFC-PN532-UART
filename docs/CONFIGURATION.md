@@ -32,7 +32,7 @@ extra field to search for the UID. Native Spoolman tags are also searched.
 `rx_gain` accepts `18`, `23`, `33`, `38`, `43`, or `48` dB and defaults to
 `38` dB, the PN532 Type-A receiver default. Initialization writes both the
 PN532 Type-A analog profile and the live receiver register, so a later scan
-does not replace the configured gain with the configured value.
+keeps the configured gain.
 
 `tag_parsing` defaults to `True`. It enables best-effort reads for supported
 NDEF/NTAG and MIFARE Classic tags, including TigerTag, OpenSpool, OpenTag3D,
@@ -42,37 +42,33 @@ discard the UID. `pycryptodome` is optional and is needed for the encrypted
 Bambu and Creality formats. `cbor2` is optional for OpenPrintTag CBOR payloads.
 This add-on does not support PrusaTag/SLIX2.
 
-`scan_distance` defaults to `0`, which keeps motion scanning disabled, and is
-limited to 200 mm. `scan_speed` and
-`scan_accel` apply only to the optional motion scan. `scan_timeout` is the
-PN532 target-detection timeout used by stationary reads and motion scans.
+`auto_scan` defaults to `True`. After AFC successfully prepares a lane, the
+add-on performs a stationary read and then a bounded lane scan if needed.
+`scan_distance` defaults to 200 mm and is the maximum extra lane travel during
+that scan. It cannot exceed 200 mm. Zero keeps the stationary check only.
+Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
+the automatic scan. `scan_timeout` is the PN532 target-detection timeout.
 
 ## Virtual endstop mappings
 
 The default four-lane configuration includes an `homing_endstop_pins` entry
 for each matching `[AFC_stepper laneN]`. Klipper merges these repeated sections
 with AFC's lane definitions. AFC's normal homing continues to use its selected
-endstop. The PN532 endstop is selected explicitly by `RFID_HUB_SCAN` or an
-explicit AFC homing command.
+endstop. The PN532 endstop is selected internally by the automatic post-prep
+scan.
 
 If a lane already has a custom `homing_endstop_pins` option, combine the
 existing endstop names and `afc_pn532:<lane>` in one comma-separated option.
 Duplicate option values do not combine automatically.
 
-The add-on polls PN532 presence without blocking a Klipper homing callback.
-
-A motion scan must be bounded and explicitly enabled. Use it only while the
-printer is idle, the lane is not loaded to the hub, and the reader is on that
-lane's independent filament path. Filament must be present at the lane's LOAD
-sensor. The command restores the lane position after the read. The add-on never
-changes AFC `load_to_hub` settings.
+The [automatic scan](AUTOMATIC_SCANNING.md) stays within the individual
+lane's calibrated travel. The add-on does not change AFC `load_to_hub`.
 
 ## Commands
 
 ```text
 RFID_HUB_INIT [LANE=<lane>]
 RFID_HUB_READ LANE=<lane>
-RFID_HUB_SCAN LANE=<lane>
 RFID_HUB_STATUS
 ```
 
@@ -98,10 +94,10 @@ Supported tag metadata is also reported in the command response. Results from
 an older read are ignored, and a pending result is discarded if the tag is
 removed or the AFC lane's spool assignment changes before it returns.
 
-For automatic use, call `RFID_HUB_READ LANE=<lane>` from an AFC user hook such
-as the lane's `post_prep_macro`. This is a stationary read and does not start
-additional lane motion. Preserve any existing macro behavior when adding the
-command. This add-on does not replace AFC's prep state machine.
+`RFID_HUB_READ LANE=<lane>` is the manual stationary read test. Automatic reads
+are attached to AFC's successful post-prep hook. The add-on chains the lane's
+existing `post_prep_macro` before its scan and does not require users to edit
+that macro. Set `auto_scan: False` to leave AFC's hook and lane position alone.
 
 ## Spoolman behavior
 
