@@ -1134,10 +1134,14 @@ class AFCPN532Manager:
     def _spoolman_request(self, moonraker, method, path, body=None):
         payload = {'request_method': method, 'path': path}
         if body is not None:
-            payload['body'] = json.dumps(body)
+            # Moonraker's Spoolman proxy forwards dict/list bodies as JSON and
+            # adds the application/json header. A JSON string is forwarded
+            # without that header, so Spoolman rejects create requests with 422.
+            payload['body'] = body
         request = Request(
             urljoin(moonraker.host, 'server/spoolman/proxy'),
-            urlencode(payload).encode())
+            json.dumps(payload).encode(),
+            headers={'Content-Type': 'application/json'})
         return moonraker._get_results(request, print_error=False)
 
     @staticmethod

@@ -1,4 +1,5 @@
-﻿import logging
+import json
+import logging
 import re
 import sys
 from pathlib import Path
@@ -513,8 +514,12 @@ def test_spoolman_auto_create_links_uid_to_new_spool():
     })
     assert spool == {"id": 9}
     assert len(moonraker.requests) == 6
-    assert b"spool%2F9%2Ftag" in moonraker.requests[-1].data
-    assert b"ABCD" in moonraker.requests[-1].data
+    request = moonraker.requests[-1]
+    assert request.get_header("Content-type") == "application/json"
+    payload = json.loads(request.data.decode())
+    assert payload["request_method"] == "POST"
+    assert payload["path"] == "/v1/spool/9/tag"
+    assert payload["body"] == {"uid": "ABCD", "format": "tiger_tag"}
 
 def test_ready_hook_chains_existing_lane_post_prep_macro():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
