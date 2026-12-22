@@ -67,9 +67,10 @@ This add-on does not support PrusaTag/SLIX2.
 
 `auto_scan` defaults to `True`. After AFC successfully prepares a lane, the
 add-on performs a stationary read and then a bounded lane scan if needed.
-`scan_distance` defaults to 700 mm and is the maximum forward lane travel
-during that scan. It cannot exceed 700 mm. Zero keeps the stationary check
-only.
+`scan_distance` defaults to 700 mm and sets the maximum forward lane travel
+during that scan. It has no fixed upper limit. Choose a distance verified safe
+for the full lane path, since a larger value can move filament farther into
+shared or toolhead paths. Zero keeps the stationary check only.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
 the automatic scan and default to AFC's short homing values, 50 mm/s and
 300 mm/s². `scan_timeout` is the PN532 target-detection timeout.

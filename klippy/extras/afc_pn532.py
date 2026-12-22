@@ -17,7 +17,7 @@ from .afc_pn532_impl.transport import MCUUARTTransport
 from .afc_pn532_impl.log import logger
 from .afc_pn532_impl import tag_parser
 
-MAX_SCAN_DISTANCE = 700.0
+DEFAULT_SCAN_DISTANCE = 700.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
@@ -255,8 +255,7 @@ class AFCPN532Reader:
         self.scan_timeout = config.getfloat(
             'scan_timeout', manager.default_scan_timeout, above=0.)
         self.scan_distance = config.getfloat(
-            'scan_distance', manager.default_scan_distance, minval=0.,
-            maxval=MAX_SCAN_DISTANCE)
+            'scan_distance', manager.default_scan_distance, minval=0.)
         self.auto_scan = config.getboolean('auto_scan', manager.auto_scan)
         self.scan_speed = config.getfloat(
             'scan_speed', manager.default_scan_speed, above=0.)
@@ -467,8 +466,7 @@ class AFCPN532Manager:
         self.default_scan_timeout = config.getfloat(
             'scan_timeout', .35, above=0.)
         self.default_scan_distance = config.getfloat(
-            'scan_distance', MAX_SCAN_DISTANCE, minval=0.,
-            maxval=MAX_SCAN_DISTANCE)
+            'scan_distance', DEFAULT_SCAN_DISTANCE, minval=0.)
         self.default_scan_speed = config.getfloat('scan_speed', 50., above=0.)
         self.default_scan_accel = config.getfloat(
             'scan_accel', 300., above=0.)
@@ -836,7 +834,7 @@ class AFCPN532Manager:
             logger.warning('[afc_pn532 %s] check drive state and homing_endstop_pins',
                            reader.lane)
             return 0.
-        limit = min(reader.scan_distance, MAX_SCAN_DISTANCE)
+        limit = reader.scan_distance
         if not math.isfinite(limit) or limit <= 0.:
             return 0.
         return limit

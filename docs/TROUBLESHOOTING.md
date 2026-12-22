@@ -38,13 +38,13 @@ physical hub is occupied.
 
 The lane must have a matching `afc_pn532:<lane>` endstop in its
 `homing_endstop_pins`. The search moves forward by at most `scan_distance`,
-capped at 700 mm. The supplied config optionally sets `load_to_hub: False` so
-the scan starts at the LOAD position without AFC's `dist_hub` pre-feed. This
-setting is not required for scanning. Without the override, scanning starts
-from AFC's normal post-prep position. The scan does not use `dist_hub` as a
-limit. Set
-`scan_distance: 0` for stationary reads only. A normal no-tag result returns
-the measured travel to the starting position.
+which defaults to 700 mm and has no fixed upper limit. The supplied config
+optionally sets `load_to_hub: False` so the scan starts at the LOAD position
+without AFC's `dist_hub` pre-feed. This setting is not required for scanning.
+Without the override, scanning starts from AFC's normal post-prep position.
+The scan does not use `dist_hub` as a limit. Set `scan_distance: 0` for
+stationary reads only. A normal no-tag result returns the measured travel to
+the starting position.
 The default moving scan uses AFC's short homing values, `50 mm/s` and
 `300 mm/s²`. Override `scan_speed` and `scan_accel` only when the lane and
 reader mechanics require it.

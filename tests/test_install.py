@@ -221,7 +221,7 @@ else:
         self.assertIn("canbus_uuid: <RFID-UART-HUB CAN UUID>", config_text)
         self.assertIn("canbus_interface: can0", config_text)
         self.assertIn("scan_distance: 700", config_text)
-        self.assertEqual(config_text.count("load_to_hub: False"), 4)
+        self.assertEqual(config_text.count("\nload_to_hub: False\n"), 4)
         self.assertIn(
             "#serial: /dev/serial/by-id/<RFID-UART-HUB USB serial>", config_text)
 

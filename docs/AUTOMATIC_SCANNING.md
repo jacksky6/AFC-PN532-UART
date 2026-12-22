@@ -26,8 +26,10 @@ a stationary read but disables motion scanning.
 
 ## Motion and return
 
-`scan_distance` is the maximum forward movement. It defaults to 700 mm and is
-capped at 700 mm. Set it to a smaller measured value for a shorter path. Set
+`scan_distance` is the maximum forward movement and defaults to 700 mm. It has
+no fixed upper limit. Set it to the measured safe travel for the lane. A larger
+value allows the filament to move farther along its path, so confirm the full
+travel cannot enter an unsafe shared or toolhead path. Set
 `scan_distance: 0` for the stationary check only. The PN532 virtual endstop
 stops the forward move when it detects a tag. Both a hit and a normal full
 travel miss return by AFC's reported distance, so the lane is restored to its
