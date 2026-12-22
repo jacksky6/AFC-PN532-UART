@@ -16,10 +16,10 @@ from .afc_pn532_impl import tag_parser
 
 MAX_SCAN_DISTANCE = 200.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
-CMD_INIT = 'AFC_NFC_INIT'
-CMD_READ = 'AFC_NFC_READ'
-CMD_STATUS = 'AFC_NFC_STATUS'
-CMD_SCAN = 'AFC_NFC_SCAN'
+CMD_INIT = 'RFID_HUB_INIT'
+CMD_READ = 'RFID_HUB_READ'
+CMD_STATUS = 'RFID_HUB_STATUS'
+CMD_SCAN = 'RFID_HUB_SCAN'
 
 
 def _mifare_usable(blocks, requested_sectors, allow_partial):

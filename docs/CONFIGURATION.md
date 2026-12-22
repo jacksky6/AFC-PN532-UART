@@ -44,7 +44,7 @@ PN532 target-detection timeout used by stationary reads and motion scans.
 Add `afc_pn532:<lane>` to the corresponding `homing_endstop_pins` list to
 make that reader available as a software homing endstop. The add-on polls
 PN532 presence without blocking a Klipper homing callback. The endstop is only
-used by `AFC_NFC_SCAN` or by an explicit AFC homing command.
+used by `RFID_HUB_SCAN` or by an explicit AFC homing command.
 
 A motion scan must be bounded and explicitly enabled. Use it only while the
 printer is idle, the lane is not loaded to the hub, and the reader is on that
@@ -55,16 +55,17 @@ changes AFC `load_to_hub` settings.
 ## Commands
 
 ```text
-AFC_NFC_INIT [LANE=<lane>]
-AFC_NFC_READ LANE=<lane>
-AFC_NFC_SCAN LANE=<lane>
-AFC_NFC_STATUS
+RFID_HUB_INIT [LANE=<lane>]
+RFID_HUB_READ LANE=<lane>
+RFID_HUB_SCAN LANE=<lane>
+RFID_HUB_STATUS
 ```
 
-Klipper G-code command names cannot contain digits, so these commands use
-`AFC_NFC_*` even though the reader is a PN532.
+The add-on registers only `RFID_HUB_*` commands to keep AFC's command names
+available. Update any macros that call the old `AFC_NFC_*` commands. Keep
+the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
 
-`AFC_NFC_READ` performs a stationary UID read. When Spoolman lookup is
+`RFID_HUB_READ` performs a stationary UID read. When Spoolman lookup is
 enabled, the UID is resolved through the Moonraker Spoolman proxy in a
 background worker. Matching checks Spoolman's native tag list and legacy
 extra fields, including Happy Hare's `rfid_tag` field and the configured
@@ -78,7 +79,7 @@ Supported tag metadata is also reported in the command response. Results from
 an older read are ignored, and a pending result is discarded if the tag is
 removed or the AFC lane's spool assignment changes before it returns.
 
-For automatic use, call `AFC_NFC_READ LANE=<lane>` from an AFC user hook such
+For automatic use, call `RFID_HUB_READ LANE=<lane>` from an AFC user hook such
 as the lane's `post_prep_macro`. This is a stationary read and does not start
 additional lane motion. Preserve any existing macro behavior when adding the
 command. This add-on does not replace AFC's prep state machine.

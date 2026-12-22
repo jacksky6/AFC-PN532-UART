@@ -1,16 +1,13 @@
 import re
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 
 from extras.afc_pn532 import (
     AFCPN532Manager,
     AFCPN532Reader,
-    CMD_INIT,
-    CMD_READ,
-    CMD_SCAN,
-    CMD_STATUS,
     _find_spool_matches,
     _metadata_spoolman_id,
     _uid_normalize,
@@ -18,16 +15,19 @@ from extras.afc_pn532 import (
 
 
 def test_registered_gcode_names_are_safe_for_klipper_parser():
-    names = (CMD_INIT, CMD_READ, CMD_SCAN, CMD_STATUS)
-    assert names == (
-        "AFC_NFC_INIT", "AFC_NFC_READ", "AFC_NFC_SCAN", "AFC_NFC_STATUS")
+    config = MagicMock()
+    config.getint.side_effect = lambda key, default, **kwargs: default
+    manager = AFCPN532Manager(config)
+    names = {call.args[0] for call in manager.gcode.register_command.call_args_list}
+    assert names == {
+        "RFID_HUB_INIT", "RFID_HUB_READ", "RFID_HUB_SCAN", "RFID_HUB_STATUS"}
     command_pattern = re.compile(r"([A-Z_]+|[A-Z*])")
 
     def parsed_command(line):
         parts = command_pattern.split(line.upper())
         return "".join(parts[:3]).strip()
 
-    assert all(parsed_command(name) == name for name in names)
+    assert all(parsed_command(name + " LANE=lane1") == name for name in names)
     assert parsed_command("AFC_PN532_INIT LANE=lane1") == "AFC_PN532"
 
 
