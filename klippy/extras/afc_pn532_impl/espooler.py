@@ -5,7 +5,8 @@
 import math
 
 
-DEFAULT_NEIGHBOR_CLEAR_TIME = 2.0
+DEFAULT_NEIGHBOR_CLEAR_TIME = 0.4
+DEFAULT_NEIGHBOR_CLEAR_SPEED = 0.3
 # AFC_assist.PIN_MIN_TIME, also used by AFCassistMotor._set_pin().
 PIN_MIN_TIME = 0.100
 SETTLE_TIME = 0.200
@@ -21,18 +22,29 @@ def validate_duration(value, allow_zero=False):
     return value
 
 
-def pulse_forward(lane, duration, reactor, printer):
-    """Queue a full-power forward pulse, then wait cooperatively for its end.
+def validate_speed(value):
+    if not math.isfinite(value) or not 0. < value <= 1.:
+        raise ValueError('motor speed must be a finite PWM duty above 0 and at most 1')
+    return value
+
+
+def pulse_forward(lane, duration, reactor, printer,
+                  speed=DEFAULT_NEIGHBOR_CLEAR_SPEED):
+    """Queue a forward PWM pulse, then wait cooperatively for its end.
 
     Use the same MCU scheduling interface as AFC's do_assist_move, without its
     spool-weight threshold. Queue the stop before yielding the reactor. No
     filament stepper is used, and the pulse is never followed by rewind.
     """
     validate_duration(duration)
+    validate_speed(speed)
     espooler = getattr(lane, 'espooler', None)
     forward = getattr(espooler, 'afc_motor_fwd', None)
     if forward is None:
         raise ValueError('%s has no forward N20 output' % lane.name)
+    if not forward.is_pwm and speed != 1.:
+        raise ValueError('%s forward N20 requires pwm: True for SPEED below 1' %
+                         lane.name)
     pins = [pin for pin in (
         forward, espooler.afc_motor_rwd, espooler.afc_motor_enb)
         if pin is not None]
@@ -47,10 +59,12 @@ def pulse_forward(lane, duration, reactor, printer):
                 max(pin.last_print_time for pin in pins) + PIN_MIN_TIME)
     stop = start + duration
     try:
-        espooler.move_forwards(start, 1.)
+        # Do not call AFC assist()/kick-start. Its optional full-power start
+        # would defeat the requested low speed, especially on short pulses.
+        espooler.move_forwards(start, speed)
         # Honor AFC's optional MCU output watchdog. The AFC resend callback
         # sees the final queued zero, so refreshes must be queued here too.
-        for pin in (forward, espooler.afc_motor_enb):
+        for pin, value in ((forward, speed), (espooler.afc_motor_enb, 1.)):
             if pin is None or not pin.resend_interval:
                 continue
             refresh = start + pin.resend_interval
@@ -58,7 +72,7 @@ def pulse_forward(lane, duration, reactor, printer):
             # refresh closer to stop would make _set_pin postpone that stop.
             # AFC's watchdog refresh interval already reserves 0.4 seconds.
             while refresh < stop - PIN_MIN_TIME:
-                pin._set_pin(refresh, 1., is_resend=True)
+                pin._set_pin(refresh, value, is_resend=True)
                 refresh += pin.resend_interval
         forward._set_pin(stop, 0.)
         espooler.set_enable_pin(stop, 0.)

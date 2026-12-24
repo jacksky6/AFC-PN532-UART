@@ -23,7 +23,7 @@ def setup_motor():
 
     def pin(name):
         motor = SimpleNamespace(last_value=0., last_print_time=0.,
-                                shutdown_value=0., resend_interval=0.)
+                                shutdown_value=0., resend_interval=0., is_pwm=True)
 
         def set_pin(when, value, is_resend=False):
             when = max(when, motor.last_print_time + .1)
@@ -58,11 +58,43 @@ def test_pulse_queues_exact_duration_before_wait_without_weight_gate():
     lane, reactor, printer, clock, events = setup_motor()
     start, stop = pulse_forward(lane, 2., reactor, printer)
     assert stop - start == 2.
-    assert events == [('enb', start, 1.), ('fwd', start, 1.),
+    assert events == [('enb', start, 1.), ('fwd', start, .3),
                       ('fwd', stop, 0.), ('enb', stop, 0.)]
     assert clock.now + 100. >= stop + .2
     lane.move.assert_not_called()
     lane.espooler.afc_motor_rwd._set_pin.assert_not_called()
+
+
+@pytest.mark.parametrize('speed', [.1, .3, .6, 1.])
+def test_short_pwm_pulse_uses_requested_duty_without_full_power_kick(speed):
+    lane, reactor, printer, clock, events = setup_motor()
+    lane.espooler.assist = MagicMock()
+    lane.espooler._kick_start = MagicMock()
+    start, stop = pulse_forward(lane, .4, reactor, printer, speed=speed)
+    assert stop - start == pytest.approx(.4)
+    assert events == [('enb', start, 1.), ('fwd', start, speed),
+                      ('fwd', stop, 0.), ('enb', stop, 0.)]
+    lane.espooler.assist.assert_not_called()
+    lane.espooler._kick_start.assert_not_called()
+
+
+@pytest.mark.parametrize('speed', [0., -.1, 1.01, float('nan'), float('inf')])
+def test_invalid_speed_never_starts_motor(speed):
+    lane, reactor, printer, clock, events = setup_motor()
+    with pytest.raises(ValueError, match='motor speed'):
+        pulse_forward(lane, .4, reactor, printer, speed=speed)
+    assert not events
+
+
+def test_low_speed_requires_pwm_and_digital_output_remains_explicit():
+    lane, reactor, printer, clock, events = setup_motor()
+    lane.espooler.afc_motor_fwd.is_pwm = False
+    with pytest.raises(ValueError, match='pwm: True'):
+        pulse_forward(lane, .4, reactor, printer, speed=.3)
+    assert not events
+    start, stop = pulse_forward(lane, .4, reactor, printer, speed=1.)
+    assert ('fwd', start, 1.) in events
+    assert ('fwd', stop, 0.) in events
 
 
 @pytest.mark.parametrize('duration', [-1., 0., .05, float('nan'), float('inf')])
@@ -106,7 +138,7 @@ def test_optional_reverse_and_enable_outputs_can_be_absent():
     lane, reactor, printer, clock, events = setup_motor()
     lane.espooler.afc_motor_rwd = lane.espooler.afc_motor_enb = None
     start, stop = pulse_forward(lane, .1, reactor, printer)
-    assert events == [('fwd', start, 1.), ('fwd', stop, 0.)]
+    assert events == [('fwd', start, .3), ('fwd', stop, 0.)]
 
 
 def test_output_watchdog_refreshes_are_scheduled_before_stop():
@@ -117,6 +149,8 @@ def test_output_watchdog_refreshes_are_scheduled_before_stop():
     for name, interval in [('fwd', .6), ('enb', .7)]:
         output = [item for item in events if item[0] == name]
         assert output[-1] == (name, stop, 0.)
+        assert all(item[2] == (.3 if name == 'fwd' else 1.)
+                   for item in output[:-1])
         assert all(b[1] - a[1] <= interval + 1e-9
                    for a, b in zip(output, output[1:]))
 

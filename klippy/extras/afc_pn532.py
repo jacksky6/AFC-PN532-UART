@@ -17,7 +17,8 @@ from .afc_pn532_impl.transport import MCUUARTTransport
 from .afc_pn532_impl.log import configure_logger, logger
 from .afc_pn532_impl import tag_parser
 from .afc_pn532_impl.espooler import (
-    DEFAULT_NEIGHBOR_CLEAR_TIME, pulse_forward, validate_duration)
+    DEFAULT_NEIGHBOR_CLEAR_TIME, DEFAULT_NEIGHBOR_CLEAR_SPEED,
+    pulse_forward, validate_duration, validate_speed)
 
 DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
@@ -477,12 +478,20 @@ class AFCPN532Manager:
             'pending' if self.spoolman_lookup_requested else 'disabled')
         self.spoolman_auto_create = config.getboolean('spoolman_auto_create', False)
         self.auto_scan = config.getboolean('auto_scan', True)
+        self.neighbor_clearance = config.getboolean('neighbor_clearance', False)
         self.neighbor_clear_time = config.getfloat(
             'neighbor_clear_time', DEFAULT_NEIGHBOR_CLEAR_TIME, minval=0.)
         try:
             validate_duration(self.neighbor_clear_time, allow_zero=True)
         except ValueError as exc:
             raise config.error('neighbor_clear_time: %s' % exc)
+        self.neighbor_clear_speed = config.getfloat(
+            'neighbor_clear_speed', DEFAULT_NEIGHBOR_CLEAR_SPEED,
+            above=0., maxval=1.)
+        try:
+            validate_speed(self.neighbor_clear_speed)
+        except ValueError as exc:
+            raise config.error('neighbor_clear_speed: %s' % exc)
         # Match Happy Hare's non-blocking NFC homing poll interval. This is an
         # internal scheduling value for the single supported PN532 UART path.
         self.probe_poll_interval = PROBE_POLL_INTERVAL
@@ -780,13 +789,19 @@ class AFCPN532Manager:
         if getattr(lane.unit_obj, 'type', None) != 'Box_Turtle':
             raise AFCPN532Error('N20 control supports BoxTurtle lanes only')
 
-    def _pulse_motor(self, lane, duration):
+    def _pulse_motor(self, lane, duration, speed=None):
         self._check_motor_idle(lane)
-        logger.info('[afc_pn532 %s] N20 forward pulse requested duration=%.3f s',
-                    lane.name, duration)
-        start, stop = pulse_forward(lane, duration, self.reactor, self.printer)
+        if speed is None:
+            speed = self.neighbor_clear_speed
+        logger.info('[afc_pn532 %s] N20 forward pulse requested '
+                    'duration=%.3f s speed=%.3f', lane.name, duration, speed)
+        requested_at = self.reactor.monotonic()
+        start, stop = pulse_forward(
+            lane, duration, self.reactor, self.printer, speed=speed)
         logger.info('[afc_pn532 %s] N20 forward pulse complete '
-                    'start=%.3f stop=%.3f', lane.name, start, stop)
+                    'scheduled_start=%.3f scheduled_stop=%.3f '
+                    'host_elapsed=%.3f s', lane.name, start, stop,
+                    self.reactor.monotonic() - requested_at)
 
     def cmd_motor_test(self, gcmd):
         name = gcmd.get('LANE')
@@ -799,13 +814,15 @@ class AFCPN532Manager:
         # Keep the test usable when automatic neighbor clearance is disabled.
         duration = gcmd.get_float(
             'DURATION', self.neighbor_clear_time or DEFAULT_NEIGHBOR_CLEAR_TIME)
+        speed = gcmd.get_float('SPEED', self.neighbor_clear_speed)
         try:
             validate_duration(duration)
-            self._pulse_motor(lane, duration)
+            validate_speed(speed)
+            self._pulse_motor(lane, duration, speed)
         except (ValueError, AFCPN532Error) as exc:
             raise gcmd.error(str(exc))
         self._respond_info(gcmd, '[afc_pn532 %s] N20 forward test complete '
-                           'duration=%.3f s' % (name, duration))
+                           'duration=%.3f s speed=%.3f' % (name, duration, speed))
 
     def _respond_info(self, gcmd, message):
         try:
@@ -1074,7 +1091,7 @@ class AFCPN532Manager:
                                 'and an empty physical Hub and toolhead path')
 
     def _clear_neighbor(self, reader, lane, gcmd, uid):
-        if not self.neighbor_clear_time:
+        if not self.neighbor_clearance or not self.neighbor_clear_time:
             return uid
         neighbor = self._left_neighbor(lane)
         if neighbor is None:
@@ -1082,7 +1099,9 @@ class AFCPN532Manager:
         self._check_neighbor_path(lane)
         self._debug_report(
             reader, gcmd, 'stationary UID=%s; clearing left neighbor %s '
-            'for %.3f s' % (uid, neighbor.name, self.neighbor_clear_time))
+            'for %.3f s at speed=%.3f' % (
+                uid, neighbor.name, self.neighbor_clear_time,
+                self.neighbor_clear_speed))
         # A tray can hold a spool with no filament inserted. Do not gate the
         # neighboring motor on its PREP/LOAD sensors, weight, or spool_id.
         self._pulse_motor(neighbor, self.neighbor_clear_time)

@@ -45,15 +45,22 @@ With the printer idle, test the named spool motor independently of NFC and
 filament movement. Keep hands clear of the rollers.
 
 ```gcode
-RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=2
-RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.5
+RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.4 SPEED=0.3
+RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.4 SPEED=0.2
 ```
 
-The motor runs forward at full power, pays out slack, then stops. The test
-does not rewind. Unlike AFC's weight-gated `TEST_ESPOOLER_ASSIST`, it also runs
+The forward output runs at the requested PWM duty and pays out slack. The
+test works even when automatic neighbor clearance is disabled. It does not
+use a full-power kick-start or rewind. Unlike AFC's weight-gated
+`TEST_ESPOOLER_ASSIST`, it also runs
 when the spool weighs 1000 g or has no filament loaded. It requires the lane's
 forward N20 output and an inactive motor, but no PN532 reader on that lane.
 Check the configured direction before using this for neighbor interference.
+The duration controls the powered interval. The command also has a short
+scheduling lead and a 0.2-second settling wait. It cannot measure physical
+spool motion or prevent coasting after output-off. If it appears too fast,
+lower `SPEED` and check for slipping or a stalled motor. Fractional duty
+requires AFC `pwm: True`. `SPEED` and `DURATION` do not change saved settings.
 
 ## Automatic scan does not start
 
@@ -70,7 +77,7 @@ optionally sets `load_to_hub: False` so the scan starts at the LOAD position
 without AFC's `dist_hub` pre-feed. This setting is not required for scanning.
 Without the override, scanning starts from AFC's normal post-prep position.
 The scan does not use `dist_hub` as a limit. Set `scan_distance: 0` to disable
-filament scanning, and `neighbor_clear_time: 0` to disable left-neighbor motor
+filament scanning, and `neighbor_clearance: False` to disable left-neighbor motor
 clearance. A normal no-tag result returns the measured travel to
 the starting position.
 The default moving scan uses AFC's short homing values, `50 mm/s` and
@@ -81,14 +88,15 @@ physical position check before another load.
 
 ## A neighboring spool is read
 
+Enable `neighbor_clearance: True` only when this interference is present.
 Check AFC's physical lane indices and forward N20 direction. The first lane of
 each unit skips neighbor clearance. Other lanes pulse their left neighbor
 only when the initial stationary read already finds a UID. No neighbor spool
 assignment or loaded filament is required.
 
 Test the left motor directly with `RFID_HUB_MOTOR_TEST` and adjust the global
-`neighbor_clear_time` for the actual rotation needed to move the tag out of
-range. Watch for a roller slipping or a spool stalling. This is one timed
+`neighbor_clear_time` and `neighbor_clear_speed` for the rotation needed to
+move the tag out of range. Watch for a roller slipping or a spool stalling. This is one timed
 clearance attempt and does not prove UID ownership. The normal stationary read
 test does not perform clearance. Use `RFID_HUB_READ LANE=lane2 SCAN=1` to test
 the complete guarded scan path.

@@ -23,8 +23,9 @@ that bridge.
 Put shared reader settings such as `rx_gain`, `tag_parsing`, `scan_distance`,
 `scan_speed`, `scan_accel`, and `debug` in `[afc_pn532]`. These settings can be
 overridden in an individual `[afc_pn532 <lane>]` section. Lane sections normally
-only need `uart_mcu` and `uart_channel`. `neighbor_clear_time` is a global
-setting and has no per-lane override.
+only need `uart_mcu` and `uart_channel`. `neighbor_clearance`,
+`neighbor_clear_time`, and `neighbor_clear_speed` are global settings with no
+per-lane overrides.
 
 The PN532 virtual endstop uses a fixed 20 ms non-blocking poll interval, matching
 Happy Hare's PN532 homing path. It is kept internal because this add-on supports
@@ -76,7 +77,7 @@ a bounded lane scan if needed.
 during that scan. It has no fixed upper limit. Choose a distance verified safe
 for the full lane path, since a larger value can move filament farther into
 shared or toolhead paths. Zero disables filament scanning. To also disable
-left-neighbor N20 movement, set `neighbor_clear_time: 0`.
+left-neighbor N20 movement, leave `neighbor_clearance: False`.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
 the automatic scan and default to AFC's short homing values, 50 mm/s and
 300 mm/s². PN532 target detection uses an internal 0.5-second timeout. It is
@@ -84,14 +85,31 @@ fixed for this reader implementation and is not exposed as a configuration
 option. If an existing `afc_pn532.cfg` contains `scan_timeout`, remove that
 line manually before restarting Klipper.
 
-`neighbor_clear_time` defaults to 2.0 seconds and is configured only in
-`[afc_pn532]`. If an automatic scan or `RFID_HUB_READ ... SCAN=1` finds a UID
+Three settings in `[afc_pn532]` control left-neighbor interference clearance.
+
+```ini
+neighbor_clearance: False
+neighbor_clear_time: 0.4
+neighbor_clear_speed: 0.3
+```
+
+`neighbor_clearance` is the explicit enable switch and defaults to `False`.
+Enable it when neighboring tags interfere. Installations with no such
+interference can keep the normal scan behavior without a neighboring motor
+pulse. `neighbor_clear_time` is the powered interval in seconds and defaults
+to 0.4. Positive values must be finite and at least 0.1 seconds. Zero also
+disables clearance. `neighbor_clear_speed` is a finite PWM duty above 0
+through 1, defaulting to 0.3 for 30% duty. This is an electrical duty setting,
+and actual RPM depends on motor and load. Values below 1 require AFC
+`pwm: True` on the motor lane. The plugin keeps AFC's configured PWM cycle
+time and skips its optional full-power kick-start for these pulses.
+
+When enabled, if an automatic scan or `RFID_HUB_READ ... SCAN=1` finds a UID
 on its first stationary read, the plugin runs the same unit's left neighboring
-N20 forward at full power for that time. After it stops and settles, the target
-reader checks again. That new UID is used, or a normal forward filament scan
-starts on a miss. The first lane in each unit skips clearance. Set the time to
-zero to disable this behavior. Positive times must be finite and at least
-0.1 seconds. A normal stationary `RFID_HUB_READ` never runs the motor.
+N20 forward at the configured duty and time, then checks the target reader
+again. That new UID is used, or a normal forward filament scan starts on a
+miss. The first lane in each unit skips clearance. A normal stationary
+`RFID_HUB_READ` never runs the motor.
 
 Physical order comes from the numeric index in AFC's lane `unit` setting,
 such as `Turtle_1:1`. Configure increasing indices from left to right. Lane
@@ -159,17 +177,19 @@ RFID_HUB_INIT [LANE=<lane>]
 RFID_HUB_READ LANE=<lane>
 RFID_HUB_READ LANE=<lane> SCAN=1
 RFID_HUB_STATUS
-RFID_HUB_MOTOR_TEST LANE=<lane> [DURATION=<seconds>]
+RFID_HUB_MOTOR_TEST LANE=<lane> [DURATION=<seconds>] [SPEED=<duty>]
 ```
 
 The add-on registers only `RFID_HUB_*` commands to keep AFC's command names
 available. Keep the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
 
-`RFID_HUB_MOTOR_TEST` runs the named lane's N20 forward/unspooling output at
-full power for the requested duration in seconds. The default is the global
-`neighbor_clear_time`, or 2 seconds when automatic clearance is disabled.
-An explicit `DURATION` applies only to that command and does not change the
-configuration. The command drives the named lane's motor directly.
+`RFID_HUB_MOTOR_TEST` runs the named lane's N20 forward/unspooling output
+for the requested duration and PWM duty. Defaults come from
+`neighbor_clear_time` and `neighbor_clear_speed`, normally 0.4 seconds and
+0.3 duty. A zero configured time uses the 0.4-second default for the test.
+The test works even when `neighbor_clearance: False`. Explicit `DURATION`
+and `SPEED` values apply only to that command and do not change configuration.
+The command drives the named lane's motor directly.
 It does not move the filament stepper or require a reader, spool assignment,
 low spool weight, or triggered PREP/LOAD sensors. Run it only with safe spool
 clearance. Durations must be finite and at least 0.1 seconds. It refuses a
@@ -177,8 +197,11 @@ printing, paused, moving, or prepping printer, an active toolchange, a
 tool-loaded or synchronized target lane, and busy N20 outputs.
 
 The plugin uses AFC's existing motor interfaces without modifying AFC. Start
-and stop are queued on the MCU before the plugin yields. A 0.2-second settling
-wait follows the scheduled stop. No reverse pulse or rewind is added. A
+and stop are queued on the MCU before the plugin yields. The time is the
+powered interval, and there is no feedback measuring physical spool rotation
+or final rest. A 0.2-second settling wait follows the scheduled output-off
+time. Motor and spool inertia can cause additional coasting. No reverse
+pulse, rewind, or active braking is added. A
 failure while scheduling requests Klipper shutdown to avoid leaving a
 partially scheduled motor output running. N20 outputs must use zero as their
 shutdown value.

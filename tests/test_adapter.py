@@ -27,7 +27,11 @@ def test_registered_gcode_names_are_safe_for_klipper_parser():
     config = MagicMock()
     config.getint.side_effect = lambda key, default, **kwargs: default
     config.getfloat.side_effect = lambda key, default, **kwargs: default
+    config.getboolean.side_effect = lambda key, default, **kwargs: default
     manager = AFCPN532Manager(config)
+    assert manager.neighbor_clear_time == .4
+    assert manager.neighbor_clear_speed == .3
+    assert manager.neighbor_clearance is False
     names = {call.args[0] for call in manager.gcode.register_command.call_args_list}
     assert names == {
         "RFID_HUB_INIT", "RFID_HUB_READ", "RFID_HUB_STATUS",
@@ -746,6 +750,8 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
         _endstops={"afc_pn532:lane1": (reader.endstop, "lane1_lane1")})
     lane.unit_obj.lanes = {lane.name: lane}
     manager.neighbor_clear_time = 2.
+    manager.neighbor_clear_speed = .3
+    manager.neighbor_clearance = True
     manager.afc = SimpleNamespace(
         lanes={"lane1": lane}, run_script=MagicMock(), current=None,
         function=SimpleNamespace(is_printing=lambda **kw: False,
@@ -774,10 +780,12 @@ def test_motor_test_targets_named_lane_without_reader_or_filament(duration):
     manager._pulse_motor = MagicMock()
     gcmd = MagicMock()
     gcmd.get.return_value = 'lane1'
-    gcmd.get_float.side_effect = lambda key, default: duration
+    gcmd.get_float.side_effect = lambda key, default: (
+        duration if key == 'DURATION' else default)
     manager.cmd_motor_test(gcmd)
-    manager._pulse_motor.assert_called_once_with(lane, duration)
-    gcmd.get_float.assert_called_once_with('DURATION', 2.)
+    manager._pulse_motor.assert_called_once_with(lane, duration, .3)
+    gcmd.get_float.assert_any_call('DURATION', 2.)
+    gcmd.get_float.assert_any_call('SPEED', .3)
     assert manager.neighbor_clear_time == 2.
     lane.move.assert_not_called()
     reader.read_uid.assert_not_called()
@@ -809,7 +817,7 @@ def test_motor_test_rejects_busy_printer_and_lane(busy, monkeypatch):
         lane.unit_obj.type = 'EMU'
     gcmd = MagicMock()
     gcmd.get.return_value = 'lane1'
-    gcmd.get_float.return_value = 2.
+    gcmd.get_float.side_effect = lambda key, default: default
     gcmd.error.side_effect = RuntimeError
     with pytest.raises(RuntimeError):
         manager.cmd_motor_test(gcmd)
@@ -976,6 +984,41 @@ def test_zero_clear_time_disables_neighbor_handling():
     assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
 
 
+def test_explicit_clearance_switch_disables_motor_and_accepts_stationary_hit():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    manager.neighbor_clearance = False
+    reader.read_uid.return_value = 'TARGET'
+    manager._auto_scan(reader, lane, manager.gcode)
+    reader.read_uid.assert_called_once()
+    manager._pulse_motor.assert_not_called()
+    lane.home_to.assert_not_called()
+    assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
+
+
+def test_motor_test_speed_is_command_local_and_works_with_clearance_disabled():
+    manager, lane, reader = _scan_setup()
+    manager.neighbor_clearance = False
+    manager.neighbor_clear_time = .4
+    manager._pulse_motor = MagicMock()
+    gcmd = MagicMock()
+    gcmd.get.return_value = lane.name
+    gcmd.get_float.side_effect = lambda key, default: (
+        .2 if key == 'SPEED' else default)
+    manager.cmd_motor_test(gcmd)
+    manager._pulse_motor.assert_called_once_with(lane, .4, .2)
+    assert manager.neighbor_clear_speed == .3
+    assert manager.neighbor_clearance is False
+
+
+def test_pulse_motor_passes_global_pwm_duty_to_afc_helper(monkeypatch):
+    manager, lane, reader = _scan_setup()
+    pulse = MagicMock(return_value=(1., 1.4))
+    monkeypatch.setattr('extras.afc_pn532.pulse_forward', pulse)
+    manager._pulse_motor(lane, .4)
+    pulse.assert_called_once_with(
+        lane, .4, manager.reactor, manager.printer, speed=.3)
+
+
 def test_stationary_read_remains_motion_free_on_non_first_lane():
     manager, lane, reader, neighbor = _neighbor_scan_setup()
     manager.spoolman_lookup_requested = False
@@ -989,7 +1032,7 @@ def test_stationary_read_remains_motion_free_on_non_first_lane():
     lane.home_to.assert_not_called()
 
 
-@pytest.mark.parametrize('configured,expected', [(3., 3.), (0., 2.)])
+@pytest.mark.parametrize('configured,expected', [(3., 3.), (0., .4)])
 def test_motor_test_uses_global_time_with_usable_disabled_default(configured, expected):
     manager, lane, reader = _scan_setup()
     manager.neighbor_clear_time = configured
@@ -998,7 +1041,7 @@ def test_motor_test_uses_global_time_with_usable_disabled_default(configured, ex
     gcmd.get.return_value = lane.name
     gcmd.get_float.side_effect = lambda key, default: default
     manager.cmd_motor_test(gcmd)
-    manager._pulse_motor.assert_called_once_with(lane, expected)
+    manager._pulse_motor.assert_called_once_with(lane, expected, .3)
     assert manager.neighbor_clear_time == configured
 
 
@@ -1014,6 +1057,21 @@ def test_neighbor_clear_time_is_validated_at_configuration_load(duration):
         assert AFCPN532Manager(config).neighbor_clear_time == duration
     else:
         with pytest.raises(RuntimeError, match='neighbor_clear_time'):
+            AFCPN532Manager(config)
+
+
+@pytest.mark.parametrize('speed', [.1, .3, 1., 0., -.3, 1.1,
+                                 float('nan'), float('inf')])
+def test_neighbor_clear_speed_is_validated_at_configuration_load(speed):
+    config = MagicMock()
+    config.getint.side_effect = lambda key, default, **kwargs: default
+    config.getfloat.side_effect = lambda key, default, **kwargs: (
+        speed if key == 'neighbor_clear_speed' else default)
+    config.error = RuntimeError
+    if 0. < speed <= 1.:
+        assert AFCPN532Manager(config).neighbor_clear_speed == speed
+    else:
+        with pytest.raises(RuntimeError, match='neighbor_clear_speed'):
             AFCPN532Manager(config)
 
 
@@ -1033,8 +1091,10 @@ def test_neighbor_duration_is_not_consumed_by_reader_configuration(monkeypatch):
     config = configuration()
     config.get_name.return_value = 'afc_pn532 lane1'
     AFCPN532Reader(config, manager)
-    assert 'neighbor_clear_time' not in {
+    assert not {'neighbor_clear_time', 'neighbor_clear_speed'} & {
         call.args[0] for call in config.getfloat.call_args_list}
+    assert 'neighbor_clearance' not in {
+        call.args[0] for call in config.getboolean.call_args_list}
 
 
 def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():

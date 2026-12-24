@@ -8,10 +8,19 @@ scan when the existing motion safeguards permit it.
 ## Left-neighbor interference
 
 A neighboring spool can place a second tag inside the target reader's field.
-When the first stationary read finds a UID, the plugin runs the left neighbor's
-N20 forward at full power for `neighbor_clear_time`, default 2.0 seconds.
-The motor stops, the plugin allows 0.2 seconds to settle, and the target reader
-reads again. A UID from that second read continues through normal processing.
+Clearance is opt-in through global `neighbor_clearance: True`. The default
+is `False`, so installations without this interference keep normal scanning.
+When enabled and the first stationary read finds a UID, the plugin runs the
+left neighbor's N20 forward for `neighbor_clear_time`, default 0.4 seconds,
+at `neighbor_clear_speed`, default 0.3 PWM duty. A duty of 0.3 means 30% and
+does not specify an RPM. Lower duties require AFC `pwm: True`. The pulse
+does not use AFC's optional full-power kick-start.
+
+After switching the output off, the plugin allows 0.2 seconds to settle and
+the target reader reads again. The duration measures the powered interval.
+There is no motor position feedback or active brake, and a spool can coast
+after power is removed. A UID from the second read continues through normal
+processing.
 A miss continues with the normal forward filament scan. Only one clearance
 pulse is performed per scan. The neighbor is left with a little slack and is
 not rewound afterward.
@@ -37,10 +46,12 @@ spool moved. A second UID matching the first is accepted too. Verify motor
 direction and actual spool rotation with the final reader placement. A stalled
 motor or a tag that remains in range can still cause a wrong-spool read.
 
-`neighbor_clear_time` is global and cannot be overridden by a reader section.
-Set it to zero to disable clearance. `RFID_HUB_READ` without `SCAN=1` remains
-motion-free. Use `RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=2` to test the named
-motor independently before relying on this behavior.
+All three neighbor settings are global and cannot be overridden by a reader
+section. Set `neighbor_clearance: False` to disable clearance. A zero time
+also disables it. `RFID_HUB_READ` without `SCAN=1` remains motion-free. Use
+`RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.4 SPEED=0.3` to test the named motor
+independently before relying on this behavior. The test remains available
+when automatic neighbor clearance is disabled.
 
 ## Hub and scan direction
 
@@ -69,7 +80,7 @@ no fixed upper limit. Set it to the measured safe travel for the lane. A larger
 value allows the filament to move farther along its path, so confirm the full
 travel cannot enter an unsafe shared or toolhead path. Set
 `scan_distance: 0` to disable filament scanning. Neighbor motor clearance is
-controlled separately by `neighbor_clear_time`. The PN532 virtual endstop
+controlled separately by `neighbor_clearance`. The PN532 virtual endstop
 stops the forward move when it detects a tag. Both a hit and a normal full
 travel miss return by AFC's reported distance, so the lane is restored to its
 starting position. Return movement uses AFC's rewind assist.
