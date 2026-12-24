@@ -146,6 +146,16 @@ class TestOpenSpool(TagParserTestCase):
         info = self.parse(openspool_tag(color_hex='#00ff00'))
         self.assertEqual(info['color_hex'], '00FF00')
 
+    def test_json_temperature_settings_are_preserved(self):
+        for protocol in ('openspool', 'custom'):
+            with self.subTest(protocol=protocol):
+                info = self.parse(openspool_tag(protocol=protocol, extruder_temp='215',
+                                                bed_temp=60, min_temp=True, max_temp=225.5))
+                self.assertEqual(info['extruder_temp'], 215)
+                self.assertEqual(info['bed_temp'], 60)
+                self.assertNotIn('min_temp', info)
+                self.assertNotIn('max_temp', info)
+
     def test_material_may_come_from_either_key(self):
         raw = ndef_tlv(text_record(json.dumps(
             {'protocol': 'openspool', 'material': 'ABS'})))

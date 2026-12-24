@@ -2007,6 +2007,18 @@ def _loads_json_text(text: str, trace=None) -> tuple[Optional[dict], bool]:
     return None, True
 
 
+def _json_temperatures(data: dict) -> dict:
+    temperatures = {}
+    for key in ("min_temp", "max_temp", "extruder_temp", "bed_temp"):
+        raw = data.get(key)
+        if isinstance(raw, float) and not raw.is_integer():
+            continue
+        value = _as_int(raw)
+        if value is not None and 0 < value < (200 if key == "bed_temp" else 500):
+            temperatures[key] = value
+    return temperatures
+
+
 def _try_openspool(text: str, trace=None) -> Optional[dict]:
     """Parse an OpenSpool JSON payload.
 
@@ -2035,14 +2047,7 @@ def _try_openspool(text: str, trace=None) -> Optional[dict]:
     ch = str(data.get("color_hex", "")).strip().lstrip("#")
     if ch:
         info["color_hex"] = ch.upper()
-    try:
-        info["min_temp"] = int(data["min_temp"])
-    except Exception:
-        pass
-    try:
-        info["max_temp"] = int(data["max_temp"])
-    except Exception:
-        pass
+    info.update(_json_temperatures(data))
     info.setdefault("diameter_mm", 1.75)
     return info
 
@@ -2539,16 +2544,7 @@ def _try_generic_ndef_json(text: str, trace=None) -> Optional[dict]:
     except Exception:
         pass
 
-    try:
-        info["min_temp"] = int(data["min_temp"])
-    except Exception:
-        pass
-
-    try:
-        info["max_temp"] = int(data["max_temp"])
-    except Exception:
-        pass
-
+    info.update(_json_temperatures(data))
     return info
 
 
@@ -2582,6 +2578,7 @@ def parse_tag(raw, uid_hex: Optional[str] = None, trace=None) -> Optional[dict]:
         spool_weight_g: int    empty spool weight if known
         min_temp: int          hotend min °C
         max_temp: int          hotend max °C
+        extruder_temp: int     explicit nozzle recommendation °C
         bed_temp: int          bed temp °C
         drying_temp: int       drying temp °C
         drying_time_h: int     drying time hours

@@ -27,6 +27,16 @@ temperatures, SKU, spool identity, and format-specific fields. The exact fields
 depend on the tag. UID reading remains available when the memory format is
 unrecognized or rich parsing fails.
 
+## Temperature fields
+
+Bambu Lab tags store the nozzle limits in block 6 as `max_temp` and
+`min_temp`. The same block can contain `bed_temp`, `drying_temp`, and
+`drying_time_h`. Drying values never set a nozzle or bed temperature.
+
+OpenSpool and generic NDEF JSON records can also include an explicit
+`extruder_temp` and `bed_temp` in degrees Celsius. The parser accepts whole
+numbers and integer strings. It ignores booleans and fractional values.
+
 ## AFC lane fields
 
 When `spoolman_lookup: False`, the add-on writes only the parsed fields that AFC
