@@ -58,7 +58,7 @@ def test_pulse_queues_exact_duration_before_wait_without_weight_gate():
     lane, reactor, printer, clock, events = setup_motor()
     start, stop = pulse_forward(lane, 2., reactor, printer)
     assert stop - start == 2.
-    assert events == [('enb', start, 1.), ('fwd', start, .3),
+    assert events == [('enb', start, 1.), ('fwd', start, .5),
                       ('fwd', stop, 0.), ('enb', stop, 0.)]
     assert clock.now + 100. >= stop + .2
     lane.move.assert_not_called()
@@ -138,7 +138,7 @@ def test_optional_reverse_and_enable_outputs_can_be_absent():
     lane, reactor, printer, clock, events = setup_motor()
     lane.espooler.afc_motor_rwd = lane.espooler.afc_motor_enb = None
     start, stop = pulse_forward(lane, .1, reactor, printer)
-    assert events == [('fwd', start, .3), ('fwd', stop, 0.)]
+    assert events == [('fwd', start, .5), ('fwd', stop, 0.)]
 
 
 def test_output_watchdog_refreshes_are_scheduled_before_stop():
@@ -149,7 +149,7 @@ def test_output_watchdog_refreshes_are_scheduled_before_stop():
     for name, interval in [('fwd', .6), ('enb', .7)]:
         output = [item for item in events if item[0] == name]
         assert output[-1] == (name, stop, 0.)
-        assert all(item[2] == (.3 if name == 'fwd' else 1.)
+        assert all(item[2] == (.5 if name == 'fwd' else 1.)
                    for item in output[:-1])
         assert all(b[1] - a[1] <= interval + 1e-9
                    for a, b in zip(output, output[1:]))

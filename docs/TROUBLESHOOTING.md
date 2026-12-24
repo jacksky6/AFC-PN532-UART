@@ -45,8 +45,8 @@ With the printer idle, test the named spool motor independently of NFC and
 filament movement. Keep hands clear of the rollers.
 
 ```gcode
-RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.4 SPEED=0.3
-RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.4 SPEED=0.2
+RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.6 SPEED=0.5
+RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.6 SPEED=0.6
 ```
 
 The forward output runs at the requested PWM duty and pays out slack. The

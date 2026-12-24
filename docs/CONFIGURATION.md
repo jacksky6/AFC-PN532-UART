@@ -89,17 +89,17 @@ Three settings in `[afc_pn532]` control left-neighbor interference clearance.
 
 ```ini
 neighbor_clearance: False
-neighbor_clear_time: 0.4
-neighbor_clear_speed: 0.3
+neighbor_clear_time: 0.6
+neighbor_clear_speed: 0.5
 ```
 
 `neighbor_clearance` is the explicit enable switch and defaults to `False`.
 Enable it when neighboring tags interfere. Installations with no such
 interference can keep the normal scan behavior without a neighboring motor
 pulse. `neighbor_clear_time` is the powered interval in seconds and defaults
-to 0.4. Positive values must be finite and at least 0.1 seconds. Zero also
+to 0.6. Positive values must be finite and at least 0.1 seconds. Zero also
 disables clearance. `neighbor_clear_speed` is a finite PWM duty above 0
-through 1, defaulting to 0.3 for 30% duty. This is an electrical duty setting,
+through 1, defaulting to 0.5 for 50% duty. This is an electrical duty setting,
 and actual RPM depends on motor and load. Values below 1 require AFC
 `pwm: True` on the motor lane. The plugin keeps AFC's configured PWM cycle
 time and skips its optional full-power kick-start for these pulses.
@@ -185,8 +185,8 @@ available. Keep the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endst
 
 `RFID_HUB_MOTOR_TEST` runs the named lane's N20 forward/unspooling output
 for the requested duration and PWM duty. Defaults come from
-`neighbor_clear_time` and `neighbor_clear_speed`, normally 0.4 seconds and
-0.3 duty. A zero configured time uses the 0.4-second default for the test.
+`neighbor_clear_time` and `neighbor_clear_speed`, normally 0.6 seconds and
+0.5 duty. A zero configured time uses the 0.6-second default for the test.
 The test works even when `neighbor_clearance: False`. Explicit `DURATION`
 and `SPEED` values apply only to that command and do not change configuration.
 The command drives the named lane's motor directly.

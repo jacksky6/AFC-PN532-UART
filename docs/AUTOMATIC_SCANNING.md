@@ -11,8 +11,8 @@ A neighboring spool can place a second tag inside the target reader's field.
 Clearance is opt-in through global `neighbor_clearance: True`. The default
 is `False`, so installations without this interference keep normal scanning.
 When enabled and the first stationary read finds a UID, the plugin runs the
-left neighbor's N20 forward for `neighbor_clear_time`, default 0.4 seconds,
-at `neighbor_clear_speed`, default 0.3 PWM duty. A duty of 0.3 means 30% and
+left neighbor's N20 forward for `neighbor_clear_time`, default 0.6 seconds,
+at `neighbor_clear_speed`, default 0.5 PWM duty. A duty of 0.5 means 50% and
 does not specify an RPM. Lower duties require AFC `pwm: True`. The pulse
 does not use AFC's optional full-power kick-start.
 
@@ -49,7 +49,7 @@ motor or a tag that remains in range can still cause a wrong-spool read.
 All three neighbor settings are global and cannot be overridden by a reader
 section. Set `neighbor_clearance: False` to disable clearance. A zero time
 also disables it. `RFID_HUB_READ` without `SCAN=1` remains motion-free. Use
-`RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.4 SPEED=0.3` to test the named motor
+`RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.6 SPEED=0.5` to test the named motor
 independently before relying on this behavior. The test remains available
 when automatic neighbor clearance is disabled.
 

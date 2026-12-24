@@ -29,8 +29,8 @@ def test_registered_gcode_names_are_safe_for_klipper_parser():
     config.getfloat.side_effect = lambda key, default, **kwargs: default
     config.getboolean.side_effect = lambda key, default, **kwargs: default
     manager = AFCPN532Manager(config)
-    assert manager.neighbor_clear_time == .4
-    assert manager.neighbor_clear_speed == .3
+    assert manager.neighbor_clear_time == .6
+    assert manager.neighbor_clear_speed == .5
     assert manager.neighbor_clearance is False
     names = {call.args[0] for call in manager.gcode.register_command.call_args_list}
     assert names == {
@@ -750,7 +750,7 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
         _endstops={"afc_pn532:lane1": (reader.endstop, "lane1_lane1")})
     lane.unit_obj.lanes = {lane.name: lane}
     manager.neighbor_clear_time = 2.
-    manager.neighbor_clear_speed = .3
+    manager.neighbor_clear_speed = .5
     manager.neighbor_clearance = True
     manager.afc = SimpleNamespace(
         lanes={"lane1": lane}, run_script=MagicMock(), current=None,
@@ -783,9 +783,9 @@ def test_motor_test_targets_named_lane_without_reader_or_filament(duration):
     gcmd.get_float.side_effect = lambda key, default: (
         duration if key == 'DURATION' else default)
     manager.cmd_motor_test(gcmd)
-    manager._pulse_motor.assert_called_once_with(lane, duration, .3)
+    manager._pulse_motor.assert_called_once_with(lane, duration, .5)
     gcmd.get_float.assert_any_call('DURATION', 2.)
-    gcmd.get_float.assert_any_call('SPEED', .3)
+    gcmd.get_float.assert_any_call('SPEED', .5)
     assert manager.neighbor_clear_time == 2.
     lane.move.assert_not_called()
     reader.read_uid.assert_not_called()
@@ -1006,7 +1006,7 @@ def test_motor_test_speed_is_command_local_and_works_with_clearance_disabled():
         .2 if key == 'SPEED' else default)
     manager.cmd_motor_test(gcmd)
     manager._pulse_motor.assert_called_once_with(lane, .4, .2)
-    assert manager.neighbor_clear_speed == .3
+    assert manager.neighbor_clear_speed == .5
     assert manager.neighbor_clearance is False
 
 
@@ -1016,7 +1016,7 @@ def test_pulse_motor_passes_global_pwm_duty_to_afc_helper(monkeypatch):
     monkeypatch.setattr('extras.afc_pn532.pulse_forward', pulse)
     manager._pulse_motor(lane, .4)
     pulse.assert_called_once_with(
-        lane, .4, manager.reactor, manager.printer, speed=.3)
+        lane, .4, manager.reactor, manager.printer, speed=.5)
 
 
 def test_stationary_read_remains_motion_free_on_non_first_lane():
@@ -1032,7 +1032,7 @@ def test_stationary_read_remains_motion_free_on_non_first_lane():
     lane.home_to.assert_not_called()
 
 
-@pytest.mark.parametrize('configured,expected', [(3., 3.), (0., .4)])
+@pytest.mark.parametrize('configured,expected', [(3., 3.), (0., .6)])
 def test_motor_test_uses_global_time_with_usable_disabled_default(configured, expected):
     manager, lane, reader = _scan_setup()
     manager.neighbor_clear_time = configured
@@ -1041,7 +1041,7 @@ def test_motor_test_uses_global_time_with_usable_disabled_default(configured, ex
     gcmd.get.return_value = lane.name
     gcmd.get_float.side_effect = lambda key, default: default
     manager.cmd_motor_test(gcmd)
-    manager._pulse_motor.assert_called_once_with(lane, expected, .3)
+    manager._pulse_motor.assert_called_once_with(lane, expected, .5)
     assert manager.neighbor_clear_time == configured
 
 
