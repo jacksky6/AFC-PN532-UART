@@ -1,0 +1,75 @@
+# Timed use of AFC's existing BoxTurtle forward-assist output.
+# Copyright (C) 2026 jacksky6
+# This file may be distributed under the GNU GPLv3 license or any later version.
+
+import math
+
+
+DEFAULT_NEIGHBOR_CLEAR_TIME = 2.0
+# AFC_assist.PIN_MIN_TIME, also used by AFCassistMotor._set_pin().
+PIN_MIN_TIME = 0.100
+SETTLE_TIME = 0.200
+
+
+def validate_duration(value, allow_zero=False):
+    if not math.isfinite(value) or value < 0.:
+        raise ValueError('motor duration must be finite and nonnegative')
+    if value == 0. and allow_zero:
+        return value
+    if value < PIN_MIN_TIME:
+        raise ValueError('motor duration must be at least 0.1 seconds')
+    return value
+
+
+def pulse_forward(lane, duration, reactor, printer):
+    """Queue a full-power forward pulse, then wait cooperatively for its end.
+
+    Use the same MCU scheduling interface as AFC's do_assist_move, without its
+    spool-weight threshold. Queue the stop before yielding the reactor. No
+    filament stepper is used, and the pulse is never followed by rewind.
+    """
+    validate_duration(duration)
+    espooler = getattr(lane, 'espooler', None)
+    forward = getattr(espooler, 'afc_motor_fwd', None)
+    if forward is None:
+        raise ValueError('%s has no forward N20 output' % lane.name)
+    pins = [pin for pin in (
+        forward, espooler.afc_motor_rwd, espooler.afc_motor_enb)
+        if pin is not None]
+    now = espooler.mcu.estimated_print_time(reactor.monotonic())
+    if any(pin.last_value != 0. or pin.last_print_time > now for pin in pins):
+        raise ValueError('%s N20 is active or has queued output changes' % lane.name)
+    if any(pin.shutdown_value != 0. for pin in pins):
+        raise ValueError('%s N20 outputs must have shutdown_value zero' % lane.name)
+    if printer.is_shutdown():
+        raise ValueError('printer is shut down')
+    start = max(espooler._get_print_time(),
+                max(pin.last_print_time for pin in pins) + PIN_MIN_TIME)
+    stop = start + duration
+    try:
+        espooler.move_forwards(start, 1.)
+        # Honor AFC's optional MCU output watchdog. The AFC resend callback
+        # sees the final queued zero, so refreshes must be queued here too.
+        for pin in (forward, espooler.afc_motor_enb):
+            if pin is None or not pin.resend_interval:
+                continue
+            refresh = start + pin.resend_interval
+            while refresh < stop:
+                pin._set_pin(refresh, 1., is_resend=True)
+                refresh += pin.resend_interval
+        forward._set_pin(stop, 0.)
+        espooler.set_enable_pin(stop, 0.)
+    except Exception:
+        # A partial queue cannot be safely recovered by a later host callback.
+        # Klipper shutdown applies each output's configured shutdown value.
+        printer.invoke_shutdown('PN532 N20 pulse scheduling failed')
+        raise
+    while True:
+        if printer.is_shutdown():
+            raise ValueError('printer shut down during N20 pulse')
+        eventtime = reactor.monotonic()
+        remaining = stop + SETTLE_TIME - espooler.mcu.estimated_print_time(eventtime)
+        if remaining <= 0.:
+            break
+        reactor.pause(eventtime + min(.100, remaining))
+    return start, stop

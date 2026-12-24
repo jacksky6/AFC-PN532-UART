@@ -16,6 +16,8 @@ from .afc_pn532_impl.pn532_uart import PN532UARTDriver
 from .afc_pn532_impl.transport import MCUUARTTransport
 from .afc_pn532_impl.log import configure_logger, logger
 from .afc_pn532_impl import tag_parser
+from .afc_pn532_impl.espooler import (
+    DEFAULT_NEIGHBOR_CLEAR_TIME, pulse_forward, validate_duration)
 
 DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
@@ -32,6 +34,7 @@ CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
 CMD_STATUS = 'RFID_HUB_STATUS'
 CMD_POST_PREP = '_RFID_HUB_POST_PREP'
+CMD_MOTOR_TEST = 'RFID_HUB_MOTOR_TEST'
 
 
 def _mifare_usable(blocks, requested_sectors, allow_partial):
@@ -495,6 +498,8 @@ class AFCPN532Manager:
         self.gcode.register_command(CMD_STATUS, self.cmd_status,
                                     desc='Show AFC PN532 UART reader status')
         self.gcode.register_command(CMD_POST_PREP, self.cmd_post_prep)
+        self.gcode.register_command(CMD_MOTOR_TEST, self.cmd_motor_test,
+                                    desc='Run a timed forward N20 spool-motor test')
         self.printer.register_event_handler('klippy:connect', self._handle_connect)
         self.printer.register_event_handler('klippy:ready', self._handle_ready)
         self.printer.register_event_handler(
@@ -752,6 +757,46 @@ class AFCPN532Manager:
             self._manual_scan(gcmd, reader)
         else:
             self._dispatch_reader_read(gcmd, reader)
+
+    def _check_motor_idle(self, lane):
+        afc = self.afc
+        drive = lane.drive_stepper or lane
+        if (self.printer.is_shutdown()
+                or afc.function.is_printing(check_movement=True)
+                or afc.function.is_paused()
+                or getattr(afc, 'in_toolchange', False)
+                or any(item.prep_active for item in afc.lanes.values())
+                or lane.tool_loaded
+                or getattr(drive, '_synced_to_extruder', None)
+                or getattr(drive, '_manual_axis_pos', 0.) != 0.):
+            raise AFCPN532Error('N20 control requires an idle, unpaused printer '
+                                'and an inactive lane')
+        if getattr(lane.unit_obj, 'type', None) != 'Box_Turtle':
+            raise AFCPN532Error('N20 control supports BoxTurtle lanes only')
+
+    def _pulse_motor(self, lane, duration):
+        self._check_motor_idle(lane)
+        logger.info('[afc_pn532 %s] N20 forward pulse started duration=%.3f s',
+                    lane.name, duration)
+        start, stop = pulse_forward(lane, duration, self.reactor, self.printer)
+        logger.info('[afc_pn532 %s] N20 forward pulse complete '
+                    'start=%.3f stop=%.3f', lane.name, start, stop)
+
+    def cmd_motor_test(self, gcmd):
+        name = gcmd.get('LANE')
+        afc = self.afc or self.printer.lookup_object('AFC', None)
+        lane = getattr(afc, 'lanes', {}).get(name) if afc else None
+        if lane is None:
+            raise gcmd.error('unknown AFC lane %s' % name)
+        self.afc = afc
+        duration = gcmd.get_float('DURATION', DEFAULT_NEIGHBOR_CLEAR_TIME)
+        try:
+            validate_duration(duration)
+            self._pulse_motor(lane, duration)
+        except (ValueError, AFCPN532Error) as exc:
+            raise gcmd.error(str(exc))
+        self._respond_info(gcmd, '[afc_pn532 %s] N20 forward test complete '
+                           'duration=%.3f s' % (name, duration))
 
     def _respond_info(self, gcmd, message):
         try:

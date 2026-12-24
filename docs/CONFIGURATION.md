@@ -136,10 +136,26 @@ RFID_HUB_INIT [LANE=<lane>]
 RFID_HUB_READ LANE=<lane>
 RFID_HUB_READ LANE=<lane> SCAN=1
 RFID_HUB_STATUS
+RFID_HUB_MOTOR_TEST LANE=<lane> [DURATION=2]
 ```
 
 The add-on registers only `RFID_HUB_*` commands to keep AFC's command names
 available. Keep the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
+
+`RFID_HUB_MOTOR_TEST` runs the named lane's N20 forward/unspooling output at
+full power for the requested duration in seconds, defaulting to 2 seconds.
+It does not move the filament stepper or require a reader, spool assignment,
+low spool weight, or triggered PREP/LOAD sensors. Run it only with safe spool
+clearance. Durations must be finite and at least 0.1 seconds. It refuses a
+printing, paused, moving, or prepping printer, an active toolchange, a
+tool-loaded or synchronized target lane, and busy N20 outputs.
+
+The plugin uses AFC's existing motor interfaces without modifying AFC. Start
+and stop are queued on the MCU before the plugin yields. A 0.2-second settling
+wait follows the scheduled stop. No reverse pulse or rewind is added. A
+failure while scheduling requests Klipper shutdown to avoid leaving a
+partially scheduled motor output running. N20 outputs must use zero as their
+shutdown value.
 
 `RFID_HUB_READ` performs a stationary UID read by default. When Spoolman lookup is
 enabled, the UID is resolved through the Moonraker Spoolman proxy in a

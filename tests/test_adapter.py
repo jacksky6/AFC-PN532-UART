@@ -29,7 +29,7 @@ def test_registered_gcode_names_are_safe_for_klipper_parser():
     names = {call.args[0] for call in manager.gcode.register_command.call_args_list}
     assert names == {
         "RFID_HUB_INIT", "RFID_HUB_READ", "RFID_HUB_STATUS",
-        "_RFID_HUB_POST_PREP"}
+        "_RFID_HUB_POST_PREP", "RFID_HUB_MOTOR_TEST"}
     command_pattern = re.compile(r"([A-Z_]+|[A-Z*])")
 
     def parsed_command(line):
@@ -760,6 +760,64 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
     manager.spoolman_lookup = False
     manager._report_auto_tag = MagicMock()
     return manager, lane, reader
+
+
+@pytest.mark.parametrize('duration', [2., .5, 3.])
+def test_motor_test_targets_named_lane_without_reader_or_filament(duration):
+    manager, lane, reader = _scan_setup()
+    manager.readers = {}
+    lane.prep_state = lane.load_state = False
+    manager._pulse_motor = MagicMock()
+    gcmd = MagicMock()
+    gcmd.get.return_value = 'lane1'
+    gcmd.get_float.side_effect = lambda key, default: duration
+    manager.cmd_motor_test(gcmd)
+    manager._pulse_motor.assert_called_once_with(lane, duration)
+    gcmd.get_float.assert_called_once_with('DURATION', 2.)
+    lane.move.assert_not_called()
+    reader.read_uid.assert_not_called()
+
+
+@pytest.mark.parametrize('busy', ['printing', 'paused', 'prep', 'toolchange',
+                                 'loaded', 'synced', 'axis', 'shutdown', 'unit'])
+def test_motor_test_rejects_busy_printer_and_lane(busy, monkeypatch):
+    manager, lane, reader = _scan_setup()
+    pulse = MagicMock()
+    monkeypatch.setattr('extras.afc_pn532.pulse_forward', pulse)
+    if busy == 'printing':
+        manager.afc.function.is_printing = lambda **kw: True
+    elif busy == 'paused':
+        manager.afc.function.is_paused = lambda: True
+    elif busy == 'prep':
+        lane.prep_active = True
+    elif busy == 'toolchange':
+        manager.afc.in_toolchange = True
+    elif busy == 'loaded':
+        lane.tool_loaded = True
+    elif busy == 'synced':
+        lane._synced_to_extruder = 'extruder'
+    elif busy == 'axis':
+        lane._manual_axis_pos = 1.
+    elif busy == 'shutdown':
+        manager.printer.is_shutdown.return_value = True
+    else:
+        lane.unit_obj.type = 'EMU'
+    gcmd = MagicMock()
+    gcmd.get.return_value = 'lane1'
+    gcmd.get_float.return_value = 2.
+    gcmd.error.side_effect = RuntimeError
+    with pytest.raises(RuntimeError):
+        manager.cmd_motor_test(gcmd)
+    pulse.assert_not_called()
+
+
+def test_motor_test_rejects_unknown_lane():
+    manager, lane, reader = _scan_setup()
+    gcmd = MagicMock()
+    gcmd.get.return_value = 'unknown'
+    gcmd.error = RuntimeError
+    with pytest.raises(RuntimeError, match='unknown AFC lane'):
+        manager.cmd_motor_test(gcmd)
 
 
 def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():

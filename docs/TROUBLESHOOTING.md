@@ -39,6 +39,22 @@ configured `rx_gain` against the supported values `18, 23, 33, 38, 43, 48`.
 The default is 38 dB, the PN532 Type-A default. Gain has a large effect on
 coupling distance, so test it with the tag and antenna in their final position.
 
+## Testing an N20 spool motor
+
+With the printer idle, test the named spool motor independently of NFC and
+filament movement. Keep hands clear of the rollers.
+
+```gcode
+RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=2
+RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.5
+```
+
+The motor runs forward at full power, pays out slack, then stops. The test
+does not rewind. Unlike AFC's weight-gated `TEST_ESPOOLER_ASSIST`, it also runs
+when the spool weighs 1000 g or has no filament loaded. It requires the lane's
+forward N20 output and an inactive motor, but no PN532 reader on that lane.
+Check the configured direction before using this for neighbor interference.
+
 ## Automatic scan does not start
 
 Automatic scanning is attached only to BoxTurtle lanes and only after a real
