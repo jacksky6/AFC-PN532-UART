@@ -62,7 +62,19 @@ plugin cannot measure slip, slack, or the merge position. It does not use
 - During the move, the PN532 acts as a software endstop. A hit stops the
   search, then the reader checks the tag again before the lane returns. A
   different UID cancels the result. Rich tag parsing happens at the trigger
-  position so a later return cannot move the tag out of reading range.
+  position so a later return cannot move the tag out of reading range. The
+  scan result is handed to AFC before the return move. With Spoolman lookup
+  disabled, parsed metadata is applied immediately. With lookup enabled, the
+  UID request starts before the return move, but Spoolman requests remain
+  asynchronous and the lane assignment may finish after the lane has returned.
+- If rich tag data cannot be read after the probe has reported a UID, the UID
+  is still sent to Spoolman lookup. A matching existing spool can therefore be
+  assigned without a successful rich-tag read. Failed rich reads cannot supply
+  metadata for creating a new spool.
+- AFC has no separate unknown-filament style. When a lane is loaded and
+  prepared but has no color, its normal lane status still gives Fluidd a reel
+  component while the filament fill remains blank. The adapter leaves this
+  color empty until Spoolman or a parsed tag supplies a real color.
 - If motion fails, a sensor clears, or return fails, check the filament
   position before continuing. The plugin cannot infer a safe return from an
   unknown position.

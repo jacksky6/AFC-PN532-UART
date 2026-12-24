@@ -527,19 +527,85 @@ def test_spoolman_auto_create_links_uid_to_new_spool_without_color_in_name():
     ])
     spool = manager._create_spool_worker(moonraker, "ABCD", {
         "tag_format": "tiger_tag", "material": "PLA", "brand": "TestCo",
-        "color_hex": "FF0000", "weight_g": 1000,
+        "color_hex": "FF0000", "weight_g": 750,
     })
     assert spool == {"id": 9}
     assert len(moonraker.requests) == 6
     create_payload = json.loads(moonraker.requests[3].data.decode())
     assert create_payload["body"]["name"] == "TestCo PLA"
     assert create_payload["body"]["color_hex"] == "FF0000"
+    assert create_payload["body"]["weight"] == 750
+    spool_payload = json.loads(moonraker.requests[4].data.decode())
+    assert spool_payload["body"]["initial_weight"] == 750
+    assert spool_payload["body"]["remaining_weight"] == 750
     request = moonraker.requests[-1]
     assert request.get_header("Content-type") == "application/json"
     payload = json.loads(request.data.decode())
     assert payload["request_method"] == "POST"
     assert payload["path"] == "/v1/spool/9/tag"
     assert payload["body"] == {"uid": "ABCD", "format": "tiger_tag"}
+
+
+def test_spoolman_auto_create_defaults_missing_weight_to_1000g():
+    manager = _spool_lookup_manager()
+    moonraker = _FakeMoonraker([
+        [], {"id": 5}, [], {"id": 7, "weight": 1000},
+        {"id": 9, "initial_weight": 1000, "remaining_weight": 1000},
+        {"uid": "ABCD"},
+    ])
+    spool = manager._create_spool_worker(moonraker, "ABCD", {
+        "tag_format": "openspool", "material": "PLA", "brand": "TestCo",
+        "color_hex": "FF0000",
+    })
+    assert spool["id"] == 9
+    filament_payload = json.loads(moonraker.requests[3].data.decode())
+    assert filament_payload["body"]["weight"] == 1000
+    spool_payload = json.loads(moonraker.requests[4].data.decode())
+    assert spool_payload["body"]["initial_weight"] == 1000
+    assert spool_payload["body"]["remaining_weight"] == 1000
+
+
+def test_spoolman_auto_create_uses_existing_filament_weight_if_tag_has_none():
+    manager = _spool_lookup_manager()
+    moonraker = _FakeMoonraker([
+        [], {"id": 5},
+        [{"id": 7, "vendor_id": 5, "material": "PLA",
+          "color_hex": "FF0000", "weight": 750}],
+        {"id": 9, "initial_weight": 750, "remaining_weight": 750},
+        {"uid": "ABCD"},
+    ])
+    spool = manager._create_spool_worker(moonraker, "ABCD", {
+        "tag_format": "tiger_tag", "material": "PLA", "brand": "TestCo",
+        "color_hex": "FF0000",
+    })
+    assert spool["id"] == 9
+    spool_payload = json.loads(moonraker.requests[3].data.decode())
+    assert spool_payload["body"] == {
+        "filament_id": 7, "initial_weight": 750, "remaining_weight": 750}
+
+
+def test_spoolman_auto_create_sets_default_weight_on_existing_unweighted_filament():
+    manager = _spool_lookup_manager()
+    moonraker = _FakeMoonraker([
+        [], {"id": 5},
+        [{"id": 7, "vendor_id": 5, "material": "PLA",
+          "color_hex": "FF0000", "weight": None}],
+        {"id": 7, "weight": 1000},
+        {"id": 9, "initial_weight": 1000, "remaining_weight": 1000},
+        {"uid": "ABCD"},
+    ])
+    spool = manager._create_spool_worker(moonraker, "ABCD", {
+        "tag_format": "tiger_tag", "material": "PLA", "brand": "TestCo",
+        "color_hex": "FF0000",
+    })
+    assert spool["id"] == 9
+    update_payload = json.loads(moonraker.requests[3].data.decode())
+    assert update_payload["request_method"] == "PATCH"
+    assert update_payload["path"] == "/v1/filament/7"
+    assert update_payload["body"] == {"weight": 1000}
+    spool_payload = json.loads(moonraker.requests[4].data.decode())
+    assert spool_payload["body"] == {
+        "filament_id": 7, "initial_weight": 1000, "remaining_weight": 1000}
 
 def test_ready_hook_chains_existing_lane_post_prep_macro():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
@@ -755,6 +821,9 @@ def test_automatic_static_read_parses_directly_when_spoolman_is_disabled():
 
 def test_prep_scan_moves_back_from_hub_and_rewinds_on_the_reverse_leg():
     manager, lane, reader = _scan_setup(replies=[("ABCD", None)])
+    events = []
+    manager._report_auto_tag.side_effect = lambda *args, **kwargs: events.append("report")
+    lane.move.side_effect = lambda *args, **kwargs: events.append("return")
     manager._auto_scan(reader, lane, manager.gcode)
     lane.home_to.assert_called_once_with(
         "afc_pn532:lane1", 200., 5., 100., True, True, False, gcmd="sub_command")
@@ -762,6 +831,7 @@ def test_prep_scan_moves_back_from_hub_and_rewinds_on_the_reverse_leg():
         -17.5, 5., 100., assist_active=True, gcmd="sub_command")
     lane.do_enable.assert_called_with(False)
     manager._report_auto_tag.assert_called_once()
+    assert events == ["report", "return"]
 
 
 def test_scan_from_load_respects_shorter_user_window_and_returns_on_miss():
@@ -838,14 +908,21 @@ def test_late_pin_registration_only_repairs_explicit_afc_endstop():
         "afc_pn532:lane1", None, "lane1", mcu_endstop=reader.endstop)
 
 
-def test_prep_scan_restores_position_after_read_exception():
-    import pytest
+def test_prep_scan_keeps_uid_lookup_when_rich_tag_read_fails():
     manager, lane, reader = _scan_setup(replies=[RuntimeError("offline")])
-    with pytest.raises(RuntimeError, match="offline"):
-        manager._auto_scan(reader, lane, manager.gcode)
+    reader.last_uid = "ABCD"
+    manager.spoolman_lookup = True
+    events = []
+    manager._report_auto_tag.side_effect = lambda *args, **kwargs: events.append("report")
+    lane.move.side_effect = lambda *args, **kwargs: events.append("return")
+
+    manager._auto_scan(reader, lane, manager.gcode)
+
+    manager._report_auto_tag.assert_called_once_with(
+        manager.gcode, reader, "ABCD", {}, parse_on_miss=False)
     lane.move.assert_called_once()
     lane.do_enable.assert_called_with(False)
-    manager._report_auto_tag.assert_not_called()
+    assert events == ["report", "return"]
 
 
 def test_no_blind_return_after_afc_reports_motion_error():

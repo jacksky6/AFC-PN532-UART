@@ -19,6 +19,7 @@ from .afc_pn532_impl import tag_parser
 
 DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
+DEFAULT_SPOOL_WEIGHT_G = 1000.0
 PROBE_POLL_INTERVAL = 0.020
 STARTUP_CONSOLE_DELAY = 2.0
 MANUAL_SCAN_WAIT = 15.0
@@ -998,11 +999,28 @@ class AFCPN532Manager:
             try:
                 if homed:
                     detected = reader.last_uid
-                    uid, metadata = reader.read_tag(parse_metadata=True)
+                    try:
+                        uid, metadata = reader.read_tag(parse_metadata=True)
+                    except Exception as exc:
+                        # The virtual endstop already identified this UID. A
+                        # rich-memory read can fail independently, so preserve
+                        # the UID for Spoolman matching instead of losing the
+                        # entire scan result.
+                        logger.warning(
+                            '[afc_pn532 %s] rich-tag read failed after probe UID %s: %s',
+                            reader.lane, detected or '-', exc)
+                        uid, metadata = detected, {}
                     if detected and uid and _uid_normalize(detected) != _uid_normalize(uid):
                         raise AFCPN532Error('tag changed after the probe stopped')
                     if detected and not uid:
                         uid = reader.last_uid = detected
+                    if uid:
+                        # Start the lane update or asynchronous Spoolman lookup
+                        # while the tag is still at the reader. Direct AFC
+                        # metadata updates finish here. Spoolman HTTP work stays
+                        # asynchronous and is applied by its reactor callback.
+                        self._report_auto_tag(
+                            gcmd, reader, uid, metadata, parse_on_miss=False)
             finally:
                 # AFC returns an absolute distance on a hit and may return
                 # a signed distance on a normal full-travel miss.
@@ -1014,9 +1032,7 @@ class AFCPN532Manager:
                               gcmd='sub_command')
         finally:
             drive.do_enable(False)
-        if uid:
-            self._report_auto_tag(gcmd, reader, uid, metadata, parse_on_miss=False)
-        else:
+        if not uid:
             logger.info('[afc_pn532 %s] no readable tag within %.1f mm',
                         reader.lane, abs(travel))
 
@@ -1325,6 +1341,9 @@ class AFCPN532Manager:
             return None
         brand = str(metadata.get('brand') or 'Generic').strip() or 'Generic'
         color = str(metadata.get('color_hex') or '').strip().lstrip('#').upper()
+        tag_weight = self._tag_number(metadata, 'weight_g')
+        default_weight = (tag_weight if tag_weight and tag_weight > 0
+                          else DEFAULT_SPOOL_WEIGHT_G)
         vendor_id = self._find_or_create_vendor(moonraker, brand)
         if vendor_id is None:
             return None
@@ -1334,7 +1353,23 @@ class AFCPN532Manager:
             if (filament.get('vendor_id') == vendor_id
                     and str(filament.get('material', '')).casefold() == material.casefold()
                     and (not color or str(filament.get('color_hex', '')).upper() == color)):
-                return filament.get('id')
+                filament_id = filament.get('id')
+                try:
+                    filament_weight = float(filament.get('weight') or 0)
+                except (TypeError, ValueError):
+                    filament_weight = 0
+                if not math.isfinite(filament_weight) or filament_weight <= 0:
+                    updated = self._spoolman_request(
+                        moonraker, 'PATCH', '/v1/filament/%d' % filament_id,
+                        {'weight': default_weight})
+                    if not isinstance(updated, dict):
+                        logger.warning(
+                            'Could not set a positive weight on Spoolman filament %s',
+                            filament_id)
+                        return None
+                    filament_weight = float(
+                        updated.get('weight') or default_weight)
+                return filament_id, filament_weight
         body = {
             'name': '%s %s' % (brand, material),
             'vendor_id': int(vendor_id), 'material': material,
@@ -1343,21 +1378,24 @@ class AFCPN532Manager:
         }
         if color:
             body['color_hex'] = color
-        if metadata.get('weight_g') is not None:
-            body['weight'] = float(metadata['weight_g'])
+        body['weight'] = default_weight
         created = self._spoolman_request(moonraker, 'POST', '/v1/filament', body)
-        return created.get('id') if isinstance(created, dict) else None
+        if not isinstance(created, dict) or created.get('id') is None:
+            return None
+        return created['id'], float(created.get('weight') or default_weight)
 
     def _create_spool_worker(self, moonraker, uid, metadata):
-        filament_id = self._find_or_create_filament(moonraker, metadata)
-        if filament_id is None:
+        filament = self._find_or_create_filament(moonraker, metadata)
+        if filament is None:
             logger.info('UID %s has no usable filament metadata for auto-create', uid)
             return None
-        weight = metadata.get('weight_g')
+        filament_id, filament_weight = filament
+        weight = self._tag_number(metadata, 'weight_g') or filament_weight
+        if not math.isfinite(weight) or weight <= 0:
+            weight = filament_weight or DEFAULT_SPOOL_WEIGHT_G
         body = {'filament_id': int(filament_id)}
-        if weight is not None:
-            body['initial_weight'] = float(weight)
-            body['remaining_weight'] = float(weight)
+        body['initial_weight'] = weight
+        body['remaining_weight'] = weight
         spool = self._spoolman_request(moonraker, 'POST', '/v1/spool', body)
         if not isinstance(spool, dict) or spool.get('id') is None:
             return None

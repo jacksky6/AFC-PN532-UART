@@ -86,8 +86,10 @@ create a vendor, filament type, and spool. The UID is linked with Spoolman's
 native `POST /v1/spool/<id>/tag` API. Existing vendors and filament types are
 reused when their material, vendor, and color match. The default density is
 1.24 g/cm? and the default diameter is 1.75 mm when the tag does not provide
-those values. Tag weight is used as both initial and remaining weight when
-available.
+those values. A positive tag weight is stored on the filament type and used as
+the spool's initial and remaining weight. If the tag has no usable weight, the
+add-on uses an existing positive filament weight or defaults the new filament
+and spool to 1000 g. The 1000 g default treats the newly created spool as full.
 The filament name is `<brand> <material>`; color remains in Spoolman's
 `color_hex` field and is not appended to the name.
 
