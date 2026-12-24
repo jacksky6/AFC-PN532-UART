@@ -10,6 +10,9 @@ import venv
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION_HEADER = next(
+    line for line in (ROOT / "config/afc_pn532.cfg").read_text(encoding="utf-8").splitlines()
+    if line.startswith("# AFC-PN532-UART config-version:"))
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Requires Linux shell and symlinks")
@@ -241,7 +244,7 @@ else:
 
     def test_existing_config_is_preserved_on_reinstall(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        current = "# AFC-PN532-UART config-version: 6\n# User configuration\ncustom: value\n"
+        current = VERSION_HEADER + "\n# User configuration\ncustom: value\n"
         self.afc_config.write_text(current)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -250,7 +253,7 @@ else:
 
     def test_current_install_is_quiet_and_does_not_repeat_setup_instructions(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        self.afc_config.write_text("# AFC-PN532-UART config-version: 6\n")
+        self.afc_config.write_text(VERSION_HEADER + "\n")
         for name in ("afc_pn532.py", "afc_pn532_impl"):
             (self.extras / name).symlink_to(self.source / name)
         result = self.install("")
