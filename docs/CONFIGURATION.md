@@ -52,7 +52,8 @@ When direct AFC updates are enabled, the add-on maps available tag fields as
 follows. `color_hex` and `second_color_hex` use `SET_COLOR`, `material`,
 `density`, `diameter_mm`, and `spool_weight_g` use `SET_MATERIAL`, `weight_g`
 uses `SET_WEIGHT`, `brand` and `material_detail` use `SET_FILAMENT_INFO`, and
-`bed_temp` or `extruder_temp` use `AFC_SET_SPOOL_TEMP`. Missing or invalid
+[nozzle and bed temperatures](SPOOLMAN.md#temperature-selection) use
+`AFC_SET_SPOOL_TEMP`. Missing or invalid
 fields are omitted, so the add-on does not replace them with parser or AFC
 defaults. The parser's internal `filament_id` is not sent as AFC's
 `FILAMENT_ID` because those identifiers have different meanings.

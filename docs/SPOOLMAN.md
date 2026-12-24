@@ -51,13 +51,34 @@ The mapping is:
 | `material`, `density`, `diameter_mm`, `spool_weight_g` | `SET_MATERIAL` |
 | `weight_g` | `SET_WEIGHT` |
 | `brand`, `material_detail` | `SET_FILAMENT_INFO` |
-| `bed_temp`, `extruder_temp` | `AFC_SET_SPOOL_TEMP` |
+| `extruder_temp` or nozzle range, plus `bed_temp` | `AFC_SET_SPOOL_TEMP` |
 
 The add-on ignores absent or invalid fields and does not invent values. If a
 lane already has a Spoolman `spool_id`, the complete direct update is skipped
 to avoid overwriting that assignment. Each command and any skipped field are
 written to `afc_pn532.log`. A failure in one AFC command is logged and the
 remaining commands are still attempted.
+
+## Temperature selection
+
+Direct AFC updates and new Spoolman filament records use the same rule.
+An explicit `extruder_temp` takes priority. For a tag with both `min_temp`
+and `max_temp`, the add-on follows Happy Hare and rounds the midpoint to
+whole degrees. For example, a range of 190 to 230 C gives 210 C. A single
+valid bound is used as supplied. A reversed range is ignored. The bed
+setting comes from `bed_temp`. Missing values stay unset so AFC can use
+its material defaults during tool changes.
+
+The add-on writes `settings_extruder_temp` and `settings_bed_temp` only
+when it creates a new filament type. A UID match or reuse of a filament
+type preserves its stored temperatures, including blank settings. To set
+temperatures for an older spool, edit its filament in Spoolman and refresh
+the assignment in AFC. Check `ignore_spoolman_material_temps` in AFC if
+the lane still has no nozzle temperature.
+
+With `debug: 1` or higher, a successful deep read logs the available
+temperature fields in `afc_pn532.log`. A UID-only lookup has no tag
+temperature fields to log.
 
 ## UID-first lookup
 

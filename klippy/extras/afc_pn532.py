@@ -23,6 +23,9 @@ from .afc_pn532_impl.espooler import (
 DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
 DEFAULT_SPOOL_WEIGHT_G = 1000.0
+TEMPERATURE_FIELDS = ('min_temp', 'max_temp', 'extruder_temp', 'bed_temp')
+TAG_SUMMARY_FIELDS = ('tag_format', 'brand', 'material', 'material_detail',
+                      'color_hex', 'spoolman_id') + TEMPERATURE_FIELDS
 # Fluidd's AFC reel renders an empty SVG fill as black. Use a valid fully
 # transparent CSS hex color for an unclassified lane instead of an empty
 # string. This remains presentation-only and is not sent to Spoolman.
@@ -387,10 +390,13 @@ class AFCPN532Reader:
                         uid, metadata.get('error') or 'unknown')
                     metadata = None
                 elif metadata:
+                    temperatures = ''.join(
+                        ' %s=%s' % (key, metadata[key]) for key in TEMPERATURE_FIELDS
+                        if metadata.get(key) is not None)
                     self._debug_log(
-                        1, 'deep tag read result=metadata uid=%s format=%s material=%s',
+                        1, 'deep tag read result=metadata uid=%s format=%s material=%s%s',
                         uid, metadata.get('tag_format') or '-',
-                        metadata.get('material') or '-')
+                        metadata.get('material') or '-', temperatures)
                 else:
                     self._debug_log(1, 'deep tag read result=unparsed uid=%s', uid)
             else:
@@ -846,10 +852,8 @@ class AFCPN532Manager:
             return 'deep tag read result=no UID'
         if not isinstance(metadata, dict):
             return 'deep tag read result=UID-only uid=%s metadata=none' % parsed_uid
-        fields = ('tag_format', 'brand', 'material', 'material_detail',
-                  'color_hex', 'spoolman_id')
         summary = ' '.join('%s=%s' % (key, metadata[key])
-                           for key in fields if metadata.get(key) is not None)
+                           for key in TAG_SUMMARY_FIELDS if metadata.get(key) is not None)
         return 'deep tag read result=metadata uid=%s%s' % (
             parsed_uid, (' ' + summary) if summary else ' (no known fields)')
 
@@ -1217,10 +1221,8 @@ class AFCPN532Manager:
     def _report_tag_metadata(self, gcmd, reader, metadata):
         if not isinstance(metadata, dict):
             return
-        fields = ('tag_format', 'brand', 'material', 'material_detail',
-                  'color_hex', 'spoolman_id')
         summary = ['%s=%s' % (key, metadata[key])
-                   for key in fields if metadata.get(key) is not None]
+                   for key in TAG_SUMMARY_FIELDS if metadata.get(key) is not None]
         if summary:
             gcmd.respond_info('[afc_pn532 %s] %s' %
                               (reader.lane, ' '.join(summary)))
@@ -1233,11 +1235,36 @@ class AFCPN532Manager:
             return None
         try:
             number = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None
         if not math.isfinite(number):
             return None
         return number
+
+    @classmethod
+    def _tag_temperatures(cls, metadata):
+        """Use the same nozzle recommendation for AFC and Spoolman."""
+        def temperature(key, limit=500):
+            value = cls._tag_number(metadata, key)
+            if value is not None and value.is_integer() and 0 < value < limit:
+                return int(value)
+            return None
+
+        nozzle = temperature('extruder_temp')
+        if nozzle is None:
+            low, high = temperature('min_temp'), temperature('max_temp')
+            if low is None or high is None:
+                nozzle = low or high
+            elif low <= high:
+                # Happy Hare uses the midpoint when both bounds are known.
+                nozzle = round((low + high) / 2)
+        bed = temperature('bed_temp', 200)
+        settings = {}
+        if nozzle is not None:
+            settings['extruder_temp'] = nozzle
+        if bed is not None:
+            settings['bed_temp'] = bed
+        return settings
 
     def _apply_tag_to_afc(self, reader, gcmd, metadata):
         """Apply parsed metadata through AFC's public lane commands.
@@ -1349,22 +1376,16 @@ class AFCPN532Manager:
             commands.append('SET_FILAMENT_INFO LANE=%s %s' %
                             (lane_name, ' '.join(filament_args)))
 
-        temp_args = []
-        for key, argument in (('bed_temp', 'BED_TEMP'),
-                              ('extruder_temp', 'EXTRUDER_TEMP')):
-            number = self._tag_number(metadata, key)
-            if number is None:
-                if metadata.get(key) is not None:
-                    skipped_fields.append(key)
-                continue
-            if number < 0 or number != int(number):
-                skipped_fields.append(key)
-                continue
-            temp_args.append('%s=%d' % (argument, int(number)))
-            applied_fields.append(key)
-        if temp_args:
+        temperatures = self._tag_temperatures(metadata)
+        if temperatures:
+            temp_args = ['%s=%d' % (key.upper(), value)
+                         for key, value in temperatures.items()]
+            applied_fields.extend(temperatures)
             commands.append('AFC_SET_SPOOL_TEMP LANE=%s %s' %
                             (lane_name, ' '.join(temp_args)))
+        for key in ('bed_temp', 'extruder_temp'):
+            if metadata.get(key) is not None and key not in temperatures:
+                skipped_fields.append(key)
 
         if not commands:
             self._debug_report(reader, gcmd,
@@ -1499,7 +1520,10 @@ class AFCPN532Manager:
         filaments = self._spoolman_request(
             moonraker, 'GET', '/v1/filament?vendor_id=%s' % vendor_id)
         for filament in self._spool_list(filaments):
-            if (filament.get('vendor_id') == vendor_id
+            existing_vendor_id = filament.get('vendor_id')
+            if existing_vendor_id is None and isinstance(filament.get('vendor'), dict):
+                existing_vendor_id = filament['vendor'].get('id')
+            if (existing_vendor_id == vendor_id
                     and str(filament.get('material', '')).casefold() == material.casefold()
                     and (not color or str(filament.get('color_hex', '')).upper() == color)):
                 filament_id = filament.get('id')
@@ -1528,6 +1552,8 @@ class AFCPN532Manager:
         if color:
             body['color_hex'] = color
         body['weight'] = default_weight
+        for key, value in self._tag_temperatures(metadata).items():
+            body['settings_' + key] = value
         created = self._spoolman_request(moonraker, 'POST', '/v1/filament', body)
         if not isinstance(created, dict) or created.get('id') is None:
             return None

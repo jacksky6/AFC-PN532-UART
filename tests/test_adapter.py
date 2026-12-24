@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import struct
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -362,6 +363,25 @@ def test_missing_metadata_fields_are_omitted_without_defaults():
         "SET_MATERIAL LANE=lane1 MATERIAL=PLA"]
 
 
+@pytest.mark.parametrize("temperatures, expected", [
+    ({"min_temp": 190, "max_temp": 230}, 210),
+    ({"min_temp": 190, "max_temp": 225}, 208),
+    ({"min_temp": 215}, 215),
+    ({"max_temp": 235}, 235),
+    ({"extruder_temp": 225, "min_temp": 190, "max_temp": 230}, 225),
+    ({"min_temp": 240, "max_temp": 210}, None),
+    ({"min_temp": True, "max_temp": "nan", "bed_temp": -1}, None),
+    ({"extruder_temp": 0, "bed_temp": 0, "drying_temp": 55}, None),
+])
+def test_direct_afc_nozzle_temperature(temperatures, expected):
+    manager, _lane = _direct_afc_manager()
+    manager._apply_tag_to_afc(SimpleNamespace(lane="lane1", debug=0),
+                              MagicMock(), temperatures)
+    commands = [call.args[0] for call in manager.afc.run_script.call_args_list]
+    assert commands == ([] if expected is None else [
+        "AFC_SET_SPOOL_TEMP LANE=lane1 EXTRUDER_TEMP=%d" % expected])
+
+
 def test_existing_spoolman_lane_is_not_overwritten_by_tag_metadata():
     manager, _lane = _direct_afc_manager(SimpleNamespace(spool_id=12,
                                                          material="PLA"))
@@ -640,6 +660,41 @@ def test_spoolman_auto_create_links_uid_to_new_spool_without_color_in_name():
     assert payload["body"] == {"uid": "ABCD", "format": "tiger_tag"}
 
 
+def test_bambu_temperature_block_reaches_spoolman_and_log():
+    reader = _reader_for_tag({"uid": "ABCD", "sak": 8})
+    reader._debug_log = MagicMock()
+    reader._read_tag_memory = lambda target: {"blocks": {
+        2: b"PLA".ljust(16, b"\0"),
+        # Drying temperature, hours, bed type, bed, nozzle max, nozzle min.
+        6: struct.pack("<6H4x", 50, 8, 0, 60, 230, 190),
+    }}
+    _, metadata = reader.read_tag()
+    manager = _spool_lookup_manager()
+    moonraker = _FakeMoonraker([[], {"id": 5}, [], {"id": 7}])
+    manager._find_or_create_filament(moonraker, metadata)
+    body = json.loads(moonraker.requests[-1].data.decode())["body"]
+    assert body["settings_extruder_temp"] == 210
+    assert body["settings_bed_temp"] == 60
+    messages = [call.args[1] % call.args[2:]
+                for call in reader._debug_log.call_args_list]
+    assert any("min_temp=190" in line and "max_temp=230" in line
+               and "bed_temp=60" in line for line in messages)
+
+
+def test_reuse_spoolman_filament_keeps_existing_temperatures():
+    manager = _spool_lookup_manager()
+    moonraker = _FakeMoonraker([[], {"id": 5}, [{
+        "id": 7, "vendor": {"id": 5}, "material": "PLA", "weight": 750,
+        "color_hex": "307FE2", "settings_extruder_temp": 225,
+        "settings_bed_temp": 55,
+    }]])
+    assert manager._find_or_create_filament(moonraker, {
+        "brand": "Bambu Lab", "material": "PLA", "color_hex": "307FE2",
+        "min_temp": 190, "max_temp": 230, "bed_temp": 60,
+    }) == (7, 750)
+    assert len(moonraker.requests) == 3
+
+
 def test_spoolman_auto_create_defaults_missing_weight_to_1000g():
     manager = _spool_lookup_manager()
     moonraker = _FakeMoonraker([
@@ -654,6 +709,8 @@ def test_spoolman_auto_create_defaults_missing_weight_to_1000g():
     assert spool["id"] == 9
     filament_payload = json.loads(moonraker.requests[3].data.decode())
     assert filament_payload["body"]["weight"] == 1000
+    assert "settings_extruder_temp" not in filament_payload["body"]
+    assert "settings_bed_temp" not in filament_payload["body"]
     spool_payload = json.loads(moonraker.requests[4].data.decode())
     assert spool_payload["body"]["initial_weight"] == 1000
     assert spool_payload["body"]["remaining_weight"] == 1000

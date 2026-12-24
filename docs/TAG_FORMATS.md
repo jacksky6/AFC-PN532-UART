@@ -48,7 +48,7 @@ can accept through its existing lane commands:
 | `material`, `density`, `diameter_mm`, `spool_weight_g` | Material properties |
 | `weight_g` | Filament weight |
 | `brand`, `material_detail` | Vendor and filament name |
-| `bed_temp`, `extruder_temp` | Spool temperatures |
+| `extruder_temp` or `min_temp` and `max_temp`, plus `bed_temp` | [Spool temperatures](SPOOLMAN.md#temperature-selection) |
 
 Other format-specific fields may be reported by parsing but are not currently
 written to AFC lane data. Missing or invalid fields are left unchanged.
