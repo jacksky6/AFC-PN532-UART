@@ -35,8 +35,9 @@ configured `[spoolman]` section. If the section or its server URL is absent,
 lookup is forced off and the console reports that parsed fields will be
 applied directly to AFC. The check runs in a background worker so a Moonraker
 startup delay does not block Klipper. AFC's own Moonraker connection event can
-confirm the result. Reader initialization and this lookup status are reported
-to the web console regardless of the reader `debug` level.
+confirm the result. Automatic fallback is reported to the web console at every
+`debug` level. Normal Spoolman startup status appears there at top-level
+`debug: 2` through `4`. All startup details remain in `afc_pn532.log`.
 
 ## Direct AFC lane updates without Spoolman
 
@@ -55,7 +56,7 @@ The mapping is:
 The add-on ignores absent or invalid fields and does not invent values. If a
 lane already has a Spoolman `spool_id`, the complete direct update is skipped
 to avoid overwriting that assignment. Each command and any skipped field are
-written to `klippy.log`. A failure in one AFC command is logged and the
+written to `afc_pn532.log`. A failure in one AFC command is logged and the
 remaining commands are still attempted.
 
 ## UID-first lookup

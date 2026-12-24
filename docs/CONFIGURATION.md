@@ -82,9 +82,9 @@ line manually before restarting Klipper.
 
 `debug` accepts cumulative levels from 0 through 4. Level 0 suppresses optional
 debug details while warnings and errors remain logged. Level 1 records basic
-scan and tag-read summaries in `klippy.log` and mirrors selected summaries to
+scan and tag-read summaries in `afc_pn532.log` and mirrors selected summaries to
 the Fluidd or Mainsail console. Level 2 includes level 1 and adds AFC scan
-decisions and movement details in `klippy.log`. Level 3 includes levels 1 and 2
+decisions and movement details in `afc_pn532.log`. Level 3 includes levels 1 and 2
 and adds PN532 probe and protocol diagnostics. Level 4 includes levels 1 through
 3 and adds detailed PN532 transactions and low-level UART frame diagnostics.
 Only selected level-1 summaries are mirrored to the web console. Normal command
@@ -97,8 +97,15 @@ into `klippy.log`. G-code responses sent to the web console remain separate.
 
 Reader startup initialization results are buffered while the MCU connection is
 being established, then reported shortly after Klippy reaches ready so
-Moonraker can forward them to the Fluidd/Mainsail console. The Spoolman lookup
-state is also reported there, regardless of `debug`.
+Moonraker can forward them to the Fluidd/Mainsail console. At `debug: 0` or `1`,
+a successful startup shows only the reader-ready summary. At levels `2` through
+`4`, the console also shows each reader's firmware and gain, plus normal
+Spoolman configuration status. Per-lane `debug` overrides apply to that reader's
+initialization details. Spoolman status uses the top-level `debug` setting.
+Reader initialization failures and automatic Spoolman fallback remain visible
+at every level. All startup messages are written to `afc_pn532.log`, including
+details hidden from the console. Manual `RFID_HUB_INIT` and `RFID_HUB_STATUS`
+responses remain available at every level.
 
 ## Virtual endstop mappings
 

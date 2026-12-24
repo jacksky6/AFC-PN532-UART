@@ -14,6 +14,12 @@ is not overwritten by the installer.
 
 ## Reader status and static test
 
+With the default `debug: 1`, a successful startup shows only the reader-ready
+summary in the web console. Set top-level `debug: 2` to also show firmware,
+gain, and normal Spoolman configuration status during startup. Initialization
+failures and automatic Spoolman fallback are always shown. All startup details
+are recorded in `afc_pn532.log` regardless of `debug`.
+
 ```text
 RFID_HUB_INIT LANE=lane1
 RFID_HUB_STATUS
@@ -23,7 +29,7 @@ RFID_HUB_READ LANE=lane1 SCAN=1
 
 `RFID_HUB_READ` never moves filament unless `SCAN=1` is supplied. With
 `debug: 1`, the console shows the high-level UID, Spoolman lookup, and deep
-tag-read phases. Use Klipper's log at
+tag-read phases. Use `afc_pn532.log` at
 `debug: 3` or `4` for bridge frames, PN532 acknowledgements, and target details.
 `SCAN=1` reports that the scan is queued, then starts it after the command's
 G-code lock is released. If AFC prep activity continues, it waits up to 15
@@ -67,7 +73,7 @@ lookup miss from a rich tag parse failure. Auto-create requires
 
 ## Direct mode does not update AFC
 
-With `spoolman_lookup: False`, check `klippy.log` for `AFC metadata apply` and
+With `spoolman_lookup: False`, check `afc_pn532.log` for `AFC metadata apply` and
 `AFC command` entries. The tag must contain a supported field. Missing fields
 are intentionally ignored. A lane with an existing `spool_id` is also left
 unchanged so a Spoolman assignment is not overwritten. If an individual AFC

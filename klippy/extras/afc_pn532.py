@@ -525,7 +525,6 @@ class AFCPN532Manager:
         if not self.spoolman_lookup_requested:
             message = ('[afc_pn532] spoolman_lookup is False in [afc_pn532]; '
                        'direct AFC metadata updates are enabled')
-            logger.info(message)
             self._startup_info(message)
         elif self.afc is None:
             self._set_spoolman_config_state(
@@ -574,8 +573,10 @@ class AFCPN532Manager:
             message = 'Spoolman lookup is disabled; parsed fields will update AFC'
         if detail:
             message += ' (%s)' % detail
-        logger.info('[afc_pn532] %s', message)
-        self._startup_info('[afc_pn532] ' + message)
+        # A requested lookup becoming unavailable changes how tag data is
+        # applied. Keep that fallback visible even with console details off.
+        level = 0 if state in ('missing', 'unavailable') else 2
+        self._startup_info('[afc_pn532] ' + message, level=level)
 
     def _handle_afc_moonraker_connect(self):
         """Use AFC's authoritative Moonraker configuration check when available."""
@@ -641,8 +642,12 @@ class AFCPN532Manager:
                 self._flush_startup_console_messages,
                 self.reactor.monotonic() + STARTUP_CONSOLE_DELAY)
 
-    def _startup_info(self, message):
-        """Buffer boot messages until Klippy is ready to publish G-code output."""
+    def _startup_info(self, message, level=2, reader=None):
+        """Log boot messages and buffer eligible console output until ready."""
+        logger.info(message)
+        debug = getattr(reader, 'debug', getattr(self, 'default_debug', 1))
+        if debug < level:
+            return
         if self._startup_console_reported:
             self._respond_info(None, message)
         else:
@@ -700,18 +705,18 @@ class AFCPN532Manager:
         for reader in self.readers.values():
             if reader.initialize():
                 ready += 1
+                level = 2
                 message = ('[afc_pn532 %s] initialized rx_gain=%d dB firmware={%s}' %
                            (reader.lane, reader.rx_gain,
                             _firmware_summary(reader.firmware_version)))
             else:
+                level = 0
                 message = '[afc_pn532 %s] initialization failed: %s' % (
                     reader.lane, reader.last_error or 'unknown error')
-            logger.info(message)
-            self._startup_info(message)
+            self._startup_info(message, level=level, reader=reader)
         summary = ('[afc_pn532] startup initialization complete: %d/%d readers ready' %
                    (ready, len(self.readers)))
-        logger.info(summary)
-        self._startup_info(summary)
+        self._startup_info(summary, level=0)
 
     def _reader_from_gcmd(self, gcmd):
         lane = gcmd.get('LANE', None)

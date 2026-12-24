@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 
 from extras.afc_pn532 import (
@@ -71,6 +73,7 @@ def test_init_and_status_report_cached_firmware_version():
 
 def test_startup_initialization_is_buffered_until_klippy_ready():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.default_debug = 2
     manager.gcode = MagicMock()
     manager.afc = object()
     manager._install_post_prep_hooks = MagicMock()
@@ -108,6 +111,89 @@ def test_startup_initialization_is_buffered_until_klippy_ready():
                for msg in messages)
 
 
+def _startup_manager(debug=1, reader_debug=None, success=True):
+    manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.default_debug = debug
+    manager.gcode = MagicMock()
+    manager.reactor = SimpleNamespace(NEVER=9999999999.)
+    manager._startup_console_messages = []
+    manager._startup_console_reported = False
+    manager._startup_console_timer = None
+    manager.readers = {
+        "lane1": SimpleNamespace(
+            lane="lane1", debug=debug if reader_debug is None else reader_debug,
+            rx_gain=38, firmware_version={
+                "ic": 0x32, "version": 1, "revision": 6, "support": 7},
+            initialize=lambda: success,
+            last_error=None if success else "PN532 ACK timeout"),
+    }
+    return manager
+
+
+@pytest.mark.parametrize("debug", range(5))
+def test_startup_console_details_follow_debug_level_and_remain_logged(
+        debug, monkeypatch):
+    manager = _startup_manager(debug)
+    log_info = MagicMock()
+    monkeypatch.setattr("extras.afc_pn532.logger.info", log_info)
+
+    manager.initialize_all()
+    manager.gcode.respond_info.assert_not_called()
+    manager._flush_startup_console_messages(0.)
+
+    detail = ("[afc_pn532 lane1] initialized rx_gain=38 dB "
+              "firmware={IC=0x32 Ver=1.6 Support=0x07}")
+    summary = "[afc_pn532] startup initialization complete: 1/1 readers ready"
+    expected = [detail, summary] if debug >= 2 else [summary]
+    assert [call.args[0] for call in
+            manager.gcode.respond_info.call_args_list] == expected
+    log_info.assert_any_call(detail)
+    log_info.assert_any_call(summary)
+
+
+@pytest.mark.parametrize("debug", range(5))
+def test_startup_initialization_failures_are_always_visible(debug):
+    manager = _startup_manager(debug, success=False)
+
+    manager.initialize_all()
+    manager._flush_startup_console_messages(0.)
+
+    assert [call.args[0] for call in
+            manager.gcode.respond_info.call_args_list] == [
+        "[afc_pn532 lane1] initialization failed: PN532 ACK timeout",
+        "[afc_pn532] startup initialization complete: 0/1 readers ready",
+    ]
+
+
+@pytest.mark.parametrize("debug, reader_debug, visible", [(1, 2, True), (2, 0, False)])
+def test_startup_reader_details_respect_lane_debug_override(
+        debug, reader_debug, visible):
+    manager = _startup_manager(debug, reader_debug=reader_debug)
+
+    manager.initialize_all()
+    manager._flush_startup_console_messages(0.)
+
+    messages = [call.args[0] for call in manager.gcode.respond_info.call_args_list]
+    assert any("lane1] initialized rx_gain=" in msg for msg in messages) == visible
+
+
+@pytest.mark.parametrize("debug", range(5))
+@pytest.mark.parametrize("reported", [False, True])
+def test_successful_spoolman_startup_status_follows_debug_level(debug, reported):
+    manager = _startup_manager(debug)
+    manager.spoolman_lookup_requested = True
+    manager.spoolman_lookup = False
+    manager.spoolman_config_state = "pending"
+    manager._startup_console_reported = reported
+
+    manager._set_spoolman_config_state(True, "configured")
+    manager._flush_startup_console_messages(0.)
+
+    assert manager.spoolman_lookup is True
+    messages = [call.args[0] for call in manager.gcode.respond_info.call_args_list]
+    assert any("UID lookup is enabled" in msg for msg in messages) == (debug >= 2)
+
+
 def test_spoolman_config_detection_requires_configured_server_url():
     assert AFCPN532Manager._spoolman_configured_from_response({
         "result": {"orig": {"spoolman": {"server": "http://spoolman:7912"}}}
@@ -122,6 +208,7 @@ def test_spoolman_config_detection_requires_configured_server_url():
 
 def test_missing_spoolman_config_disables_requested_lookup_and_reports_console():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.default_debug = 0
     manager.spoolman_lookup_requested = True
     manager.spoolman_lookup = False
     manager.spoolman_config_state = "pending"
@@ -142,6 +229,7 @@ def test_missing_spoolman_config_disables_requested_lookup_and_reports_console()
 
 def test_detected_spoolman_config_enables_requested_lookup():
     manager = AFCPN532Manager.__new__(AFCPN532Manager)
+    manager.default_debug = 2
     manager.spoolman_lookup_requested = True
     manager.spoolman_lookup = False
     manager.spoolman_config_state = "pending"
