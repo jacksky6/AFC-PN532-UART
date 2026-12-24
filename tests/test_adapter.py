@@ -11,6 +11,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "klippy"))
 
 from extras.afc_pn532 import (
+    AFCPN532Error,
     AFCPN532Manager,
     AFCPN532Reader,
     DEFAULT_SCAN_DISTANCE,
@@ -25,6 +26,7 @@ from extras.afc_pn532 import (
 def test_registered_gcode_names_are_safe_for_klipper_parser():
     config = MagicMock()
     config.getint.side_effect = lambda key, default, **kwargs: default
+    config.getfloat.side_effect = lambda key, default, **kwargs: default
     manager = AFCPN532Manager(config)
     names = {call.args[0] for call in manager.gcode.register_command.call_args_list}
     assert names == {
@@ -734,7 +736,7 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
         read_uid=MagicMock(return_value=None),
         endstop=object(), last_uid=None)
     lane = SimpleNamespace(
-        name="lane1", last_prep_time=9., prep_active=False, prep_state=True, load_state=True,
+        name="lane1", index=1, last_prep_time=9., prep_active=False, prep_state=True, load_state=True,
         loaded_to_hub=parked, load_to_hub=parked, dist_hub=80., tool_loaded=False,
         spool_id=None, color="", multi_color=[], color_mode="",
         unit_obj=SimpleNamespace(type="Box_Turtle"), is_direct_hub=lambda: False,
@@ -742,6 +744,8 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
         drive_stepper=None, do_enable=MagicMock(), move=MagicMock(),
         home_to=MagicMock(return_value=(True, 17.5, False)),
         _endstops={"afc_pn532:lane1": (reader.endstop, "lane1_lane1")})
+    lane.unit_obj.lanes = {lane.name: lane}
+    manager.neighbor_clear_time = 2.
     manager.afc = SimpleNamespace(
         lanes={"lane1": lane}, run_script=MagicMock(), current=None,
         function=SimpleNamespace(is_printing=lambda **kw: False,
@@ -774,6 +778,7 @@ def test_motor_test_targets_named_lane_without_reader_or_filament(duration):
     manager.cmd_motor_test(gcmd)
     manager._pulse_motor.assert_called_once_with(lane, duration)
     gcmd.get_float.assert_called_once_with('DURATION', 2.)
+    assert manager.neighbor_clear_time == 2.
     lane.move.assert_not_called()
     reader.read_uid.assert_not_called()
 
@@ -818,6 +823,218 @@ def test_motor_test_rejects_unknown_lane():
     gcmd.error = RuntimeError
     with pytest.raises(RuntimeError, match='unknown AFC lane'):
         manager.cmd_motor_test(gcmd)
+
+
+def _neighbor_scan_setup():
+    manager, lane, reader = _scan_setup(replies=(("TARGET", {}),))
+    neighbor = SimpleNamespace(
+        name='left', index=0, unit_obj=lane.unit_obj, drive_stepper=None,
+        prep_state=False, load_state=False, prep_active=False,
+        tool_loaded=False, spool_id=None, weight=1000.)
+    lane.unit_obj.lanes[neighbor.name] = neighbor
+    manager.afc.lanes[neighbor.name] = neighbor
+    manager._pulse_motor = MagicMock()
+    return manager, lane, reader, neighbor
+
+
+def test_neighbor_clearance_rereads_before_assigning_without_neighbor_filament():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.side_effect = ['NOISE', 'TARGET']
+    sequence = MagicMock()
+    sequence.attach_mock(reader.read_uid, 'uid')
+    sequence.attach_mock(manager._pulse_motor, 'pulse')
+    sequence.attach_mock(manager._report_auto_tag, 'report')
+    manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_called_once_with(neighbor, 2.)
+    assert [call[0] for call in sequence.mock_calls] == ['uid', 'pulse', 'uid', 'report']
+    assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
+    lane.home_to.assert_not_called()
+    lane.move.assert_not_called()
+
+
+def test_neighbor_reread_miss_starts_normal_forward_scan():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.side_effect = ['NOISE', None]
+    manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_called_once_with(neighbor, 2.)
+    lane.home_to.assert_called_once()
+    lane.move.assert_called_once()
+    assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
+
+
+def test_initial_stationary_miss_never_pulses_neighbor():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_not_called()
+    lane.home_to.assert_called_once()
+
+
+def test_each_unit_first_lane_skips_clearance_and_later_lanes_use_local_indices():
+    manager, lane, reader = _scan_setup()
+    all_lanes = {}
+    for names in [('lane1', 'lane2', 'lane3', 'lane4'),
+                  ('lane5', 'lane6', 'lane7', 'lane8')]:
+        unit = SimpleNamespace(type='Box_Turtle', lanes={})
+        for index, name in reversed(list(enumerate(names, 1))):
+            item = SimpleNamespace(name=name, index=index, unit_obj=unit)
+            unit.lanes[name] = item
+            all_lanes[name] = item
+        assert manager._left_neighbor(all_lanes[names[0]]) is None
+        assert manager._left_neighbor(all_lanes[names[-1]]) is all_lanes[names[-2]]
+    # Custom names and unordered AFC registration retain physical index order.
+    left = SimpleNamespace(name='zebra', index=10)
+    right = SimpleNamespace(name='apple', index=11)
+    unit = SimpleNamespace(lanes={'apple': right, 'zebra': left})
+    left.unit_obj = right.unit_obj = unit
+    assert manager._left_neighbor(right) is left
+
+
+@pytest.mark.parametrize('problem', ['duplicate', 'missing', 'gap', 'membership'])
+def test_ambiguous_neighbor_indices_abort_without_movement_or_assignment(problem):
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.return_value = 'NOISE'
+    if problem == 'duplicate':
+        neighbor.index = lane.index
+    elif problem == 'missing':
+        del neighbor.index
+    elif problem == 'gap':
+        neighbor.index = lane.index - 2
+    else:
+        del lane.unit_obj.lanes[lane.name]
+    with pytest.raises(AFCPN532Error):
+        manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_not_called()
+    manager._report_auto_tag.assert_not_called()
+    lane.home_to.assert_not_called()
+
+
+def test_first_lane_accepts_stationary_uid_without_motor_pulse():
+    manager, lane, reader = _scan_setup()
+    manager._pulse_motor = MagicMock()
+    reader.read_uid.return_value = 'TARGET'
+    manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_not_called()
+    reader.read_uid.assert_called_once()
+    lane.home_to.assert_not_called()
+
+
+@pytest.mark.parametrize('problem', ['hub', 'virtual', 'current', 'tool_loaded',
+                                   'load_lost', 'paused', 'prep'])
+def test_neighbor_clearance_refuses_unsafe_path(problem):
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.return_value = 'NOISE'
+    if problem == 'hub':
+        lane.hub_obj.state = True
+    elif problem == 'virtual':
+        lane.hub_obj.is_virtual_pin = lambda: True
+    elif problem == 'current':
+        manager.afc.current = 'other'
+    elif problem == 'tool_loaded':
+        neighbor.tool_loaded = True
+    elif problem == 'load_lost':
+        reader.read_uid.side_effect = lambda: setattr(lane, 'load_state', False) or 'NOISE'
+    elif problem == 'paused':
+        manager.afc.function.is_paused = lambda: True
+    else:
+        neighbor.prep_active = True
+    with pytest.raises(AFCPN532Error):
+        manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_not_called()
+    manager._report_auto_tag.assert_not_called()
+    lane.home_to.assert_not_called()
+
+
+def test_neighbor_motor_failure_does_not_accept_initial_uid_or_move_filament():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.return_value = 'NOISE'
+    manager._pulse_motor.side_effect = ValueError('missing forward N20')
+    with pytest.raises(ValueError, match='missing forward N20'):
+        manager._auto_scan(reader, lane, manager.gcode)
+    manager._report_auto_tag.assert_not_called()
+    lane.home_to.assert_not_called()
+    reader.read_uid.assert_called_once()
+
+
+def test_sensor_loss_during_neighbor_pulse_aborts_before_reread():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.return_value = 'NOISE'
+    manager._pulse_motor.side_effect = lambda *args: setattr(lane, 'load_state', False)
+    with pytest.raises(AFCPN532Error):
+        manager._auto_scan(reader, lane, manager.gcode)
+    reader.read_uid.assert_called_once()
+    manager._report_auto_tag.assert_not_called()
+    lane.home_to.assert_not_called()
+
+
+def test_zero_clear_time_disables_neighbor_handling():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    manager.neighbor_clear_time = 0.
+    reader.read_uid.return_value = 'TARGET'
+    manager._auto_scan(reader, lane, manager.gcode)
+    reader.read_uid.assert_called_once()
+    manager._pulse_motor.assert_not_called()
+    assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
+
+
+def test_stationary_read_remains_motion_free_on_non_first_lane():
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    manager.spoolman_lookup_requested = False
+    reader.read_uid.return_value = 'TARGET'
+    manager._apply_tag_to_afc = MagicMock()
+    gcmd = MagicMock()
+    gcmd.get.return_value = lane.name
+    gcmd.get_int.return_value = 0
+    manager.cmd_read(gcmd)
+    manager._pulse_motor.assert_not_called()
+    lane.home_to.assert_not_called()
+
+
+@pytest.mark.parametrize('configured,expected', [(3., 3.), (0., 2.)])
+def test_motor_test_uses_global_time_with_usable_disabled_default(configured, expected):
+    manager, lane, reader = _scan_setup()
+    manager.neighbor_clear_time = configured
+    manager._pulse_motor = MagicMock()
+    gcmd = MagicMock()
+    gcmd.get.return_value = lane.name
+    gcmd.get_float.side_effect = lambda key, default: default
+    manager.cmd_motor_test(gcmd)
+    manager._pulse_motor.assert_called_once_with(lane, expected)
+    assert manager.neighbor_clear_time == configured
+
+
+@pytest.mark.parametrize('duration', [2., 0., .1, 4., -1., .01,
+                                    float('nan'), float('inf')])
+def test_neighbor_clear_time_is_validated_at_configuration_load(duration):
+    config = MagicMock()
+    config.getint.side_effect = lambda key, default, **kwargs: default
+    config.getfloat.side_effect = lambda key, default, **kwargs: (
+        duration if key == 'neighbor_clear_time' else default)
+    config.error = RuntimeError
+    if duration == 0. or .1 <= duration < float('inf'):
+        assert AFCPN532Manager(config).neighbor_clear_time == duration
+    else:
+        with pytest.raises(RuntimeError, match='neighbor_clear_time'):
+            AFCPN532Manager(config)
+
+
+def test_neighbor_duration_is_not_consumed_by_reader_configuration(monkeypatch):
+    monkeypatch.setattr('extras.afc_pn532.MCUUARTTransport', MagicMock())
+    monkeypatch.setattr('extras.afc_pn532.PN532UARTDriver', MagicMock())
+
+    def configuration():
+        config = MagicMock()
+        config.get.side_effect = lambda key, default=None: (
+            'rfid' if key == 'uart_mcu' else default)
+        for name in ('getint', 'getfloat', 'getboolean'):
+            getattr(config, name).side_effect = lambda key, default, **kw: default
+        return config
+
+    manager = AFCPN532Manager(configuration())
+    config = configuration()
+    config.get_name.return_value = 'afc_pn532 lane1'
+    AFCPN532Reader(config, manager)
+    assert 'neighbor_clear_time' not in {
+        call.args[0] for call in config.getfloat.call_args_list}
 
 
 def test_post_prep_chains_existing_macro_and_waits_until_prep_exits():

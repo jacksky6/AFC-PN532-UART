@@ -477,6 +477,12 @@ class AFCPN532Manager:
             'pending' if self.spoolman_lookup_requested else 'disabled')
         self.spoolman_auto_create = config.getboolean('spoolman_auto_create', False)
         self.auto_scan = config.getboolean('auto_scan', True)
+        self.neighbor_clear_time = config.getfloat(
+            'neighbor_clear_time', DEFAULT_NEIGHBOR_CLEAR_TIME, minval=0.)
+        try:
+            validate_duration(self.neighbor_clear_time, allow_zero=True)
+        except ValueError as exc:
+            raise config.error('neighbor_clear_time: %s' % exc)
         # Match Happy Hare's non-blocking NFC homing poll interval. This is an
         # internal scheduling value for the single supported PN532 UART path.
         self.probe_poll_interval = PROBE_POLL_INTERVAL
@@ -776,7 +782,7 @@ class AFCPN532Manager:
 
     def _pulse_motor(self, lane, duration):
         self._check_motor_idle(lane)
-        logger.info('[afc_pn532 %s] N20 forward pulse started duration=%.3f s',
+        logger.info('[afc_pn532 %s] N20 forward pulse requested duration=%.3f s',
                     lane.name, duration)
         start, stop = pulse_forward(lane, duration, self.reactor, self.printer)
         logger.info('[afc_pn532 %s] N20 forward pulse complete '
@@ -789,7 +795,10 @@ class AFCPN532Manager:
         if lane is None:
             raise gcmd.error('unknown AFC lane %s' % name)
         self.afc = afc
-        duration = gcmd.get_float('DURATION', DEFAULT_NEIGHBOR_CLEAR_TIME)
+        # DURATION is a one-command test value, never a per-reader override.
+        # Keep the test usable when automatic neighbor clearance is disabled.
+        duration = gcmd.get_float(
+            'DURATION', self.neighbor_clear_time or DEFAULT_NEIGHBOR_CLEAR_TIME)
         try:
             validate_duration(duration)
             self._pulse_motor(lane, duration)
@@ -1034,6 +1043,55 @@ class AFCPN532Manager:
                     reader.lane)
         return True
 
+    @staticmethod
+    def _left_neighbor(lane):
+        """Use AFC unit membership and physical indices, independent of names."""
+        lanes = list(getattr(lane.unit_obj, 'lanes', {}).values())
+        if (not any(item is lane for item in lanes)
+                or any(item.unit_obj is not lane.unit_obj
+                       or type(getattr(item, 'index', None)) is not int
+                       for item in lanes)
+                or len({item.index for item in lanes}) != len(lanes)):
+            raise AFCPN532Error('cannot identify left neighbor for %s '
+                                'from AFC unit lane indices' % lane.name)
+        lanes.sort(key=lambda item: item.index)
+        position = next(i for i, item in enumerate(lanes) if item is lane)
+        if position == 0:
+            return None
+        neighbor = lanes[position - 1]
+        if neighbor.index != lane.index - 1:
+            raise AFCPN532Error('missing adjacent AFC lane index before %s' % lane.name)
+        return neighbor
+
+    def _check_neighbor_path(self, lane):
+        self._check_motor_idle(lane)
+        hub = lane.hub_obj
+        if (not lane.prep_state or not lane.load_state
+                or not hub or not getattr(hub, 'switch_pin', None)
+                or hub.is_virtual_pin() or hub.state or self.afc.current
+                or any(item.tool_loaded for item in self.afc.lanes.values())):
+            raise AFCPN532Error('neighbor clearance requires target PREP/LOAD '
+                                'and an empty physical Hub and toolhead path')
+
+    def _clear_neighbor(self, reader, lane, gcmd, uid):
+        if not self.neighbor_clear_time:
+            return uid
+        neighbor = self._left_neighbor(lane)
+        if neighbor is None:
+            return uid
+        self._check_neighbor_path(lane)
+        self._debug_report(
+            reader, gcmd, 'stationary UID=%s; clearing left neighbor %s '
+            'for %.3f s' % (uid, neighbor.name, self.neighbor_clear_time))
+        # A tray can hold a spool with no filament inserted. Do not gate the
+        # neighboring motor on its PREP/LOAD sensors, weight, or spool_id.
+        self._pulse_motor(neighbor, self.neighbor_clear_time)
+        self._check_neighbor_path(lane)
+        fresh_uid = reader.read_uid()
+        self._debug_report(reader, gcmd, 'left-neighbor clearance reread UID=%s' %
+                           (fresh_uid or 'none'))
+        return fresh_uid
+
     def _auto_scan(self, reader, lane, gcmd):
         if (not reader.initialized or not lane.load_state or not lane.prep_state
                 or lane.tool_loaded or lane.is_direct_hub()
@@ -1041,6 +1099,8 @@ class AFCPN532Manager:
             return
         self._set_empty_lane_color(lane, reader)
         uid = reader.read_uid()
+        if uid:
+            uid = self._clear_neighbor(reader, lane, gcmd, uid)
         if uid:
             self._report_auto_tag(gcmd, reader, uid, None,
                                   parse_on_miss=reader.tag_parsing)

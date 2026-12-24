@@ -54,7 +54,10 @@ def pulse_forward(lane, duration, reactor, printer):
             if pin is None or not pin.resend_interval:
                 continue
             refresh = start + pin.resend_interval
-            while refresh < stop:
+            # Leave AFC's minimum pin interval before the final zero. A
+            # refresh closer to stop would make _set_pin postpone that stop.
+            # AFC's watchdog refresh interval already reserves 0.4 seconds.
+            while refresh < stop - PIN_MIN_TIME:
                 pin._set_pin(refresh, 1., is_resend=True)
                 refresh += pin.resend_interval
         forward._set_pin(stop, 0.)
@@ -71,5 +74,5 @@ def pulse_forward(lane, duration, reactor, printer):
         remaining = stop + SETTLE_TIME - espooler.mcu.estimated_print_time(eventtime)
         if remaining <= 0.:
             break
-        reactor.pause(eventtime + min(.100, remaining))
+        reactor.pause(eventtime + min(.100, max(.001, remaining)))
     return start, stop

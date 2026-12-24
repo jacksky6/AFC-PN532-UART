@@ -16,6 +16,10 @@ older UART branches or unrelated upstream branches.
   `set_spoolID(..., gcmd="callback")` API.
 - Keep network requests off the Klipper reactor thread.
 - Keep automatic post-prep lane scans bounded and guard shared-hub occupancy.
+- Resolve a scan's left neighbor from AFC unit membership and physical lane
+  indices. Keep the N20 duration global, and preserve motion-free static reads.
+- Queue N20 stop times before yielding and refuse busy motor outputs. Never
+  condition neighbor clearance on spool weight or inserted filament.
 - Chain the configured AFC post-prep macro before the PN532 scan.
 - Preserve a successfully read UID when rich tag capture or parsing fails.
 - Match native Spoolman tags and legacy UID fields without assigning ambiguous

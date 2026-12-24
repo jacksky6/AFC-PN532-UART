@@ -1,8 +1,46 @@
 # Automatic scanning after BoxTurtle prep
 
 Insert filament as usual. After AFC completes the lane preparation, the plugin
-first tries a stationary UID read. A detected UID ends the search. Only a miss
-can start a forward motion scan.
+first tries a stationary UID read. An initial hit can trigger left-neighbor
+N20 clearance before the UID is accepted. A miss starts a forward filament
+scan when the existing motion safeguards permit it.
+
+## Left-neighbor interference
+
+A neighboring spool can place a second tag inside the target reader's field.
+When the first stationary read finds a UID, the plugin runs the left neighbor's
+N20 forward at full power for `neighbor_clear_time`, default 2.0 seconds.
+The motor stops, the plugin allows 0.2 seconds to settle, and the target reader
+reads again. A UID from that second read continues through normal processing.
+A miss continues with the normal forward filament scan. Only one clearance
+pulse is performed per scan. The neighbor is left with a little slack and is
+not rewound afterward.
+
+The neighbor is selected by physical AFC lane index within the same unit.
+Each unit's first lane skips clearance. For two four-lane units named lane1-4
+and lane5-8, lane1 and lane5 skip it, and lane8 uses lane7. Custom lane names
+and unordered configuration are supported. Indices must increase from left to
+right. Ambiguous indices or a missing adjacent index cause an error.
+
+The neighbor may have a spool resting on its tray without any filament loaded.
+Its PREP/LOAD sensors, Spoolman assignment, and weight are therefore ignored
+for this pulse. Its motor must be idle and configured for forward operation.
+The target lane must have PREP/LOAD, and the physical Hub and toolhead path
+must be empty. Printing, pauses, toolchanges, and active prep work prevent the
+pulse. Target sensors and path safety are checked again after the pulse.
+If clearance cannot run safely, the scan stops without accepting the initial
+UID or starting a filament scan.
+
+This is a physical attempt to move an interfering tag out of range. The plugin
+does not infer tag ownership, compare UID aliases, or prove that a particular
+spool moved. A second UID matching the first is accepted too. Verify motor
+direction and actual spool rotation with the final reader placement. A stalled
+motor or a tag that remains in range can still cause a wrong-spool read.
+
+`neighbor_clear_time` is global and cannot be overridden by a reader section.
+Set it to zero to disable clearance. `RFID_HUB_READ` without `SCAN=1` remains
+motion-free. Use `RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=2` to test the named
+motor independently before relying on this behavior.
 
 ## Hub and scan direction
 
@@ -30,7 +68,8 @@ a stationary read but disables motion scanning.
 no fixed upper limit. Set it to the measured safe travel for the lane. A larger
 value allows the filament to move farther along its path, so confirm the full
 travel cannot enter an unsafe shared or toolhead path. Set
-`scan_distance: 0` for the stationary check only. The PN532 virtual endstop
+`scan_distance: 0` to disable filament scanning. Neighbor motor clearance is
+controlled separately by `neighbor_clear_time`. The PN532 virtual endstop
 stops the forward move when it detects a tag. Both a hit and a normal full
 travel miss return by AFC's reported distance, so the lane is restored to its
 starting position. Return movement uses AFC's rewind assist.

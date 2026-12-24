@@ -69,14 +69,29 @@ which defaults to 700 mm and has no fixed upper limit. The supplied config
 optionally sets `load_to_hub: False` so the scan starts at the LOAD position
 without AFC's `dist_hub` pre-feed. This setting is not required for scanning.
 Without the override, scanning starts from AFC's normal post-prep position.
-The scan does not use `dist_hub` as a limit. Set `scan_distance: 0` for
-stationary reads only. A normal no-tag result returns the measured travel to
+The scan does not use `dist_hub` as a limit. Set `scan_distance: 0` to disable
+filament scanning, and `neighbor_clear_time: 0` to disable left-neighbor motor
+clearance. A normal no-tag result returns the measured travel to
 the starting position.
 The default moving scan uses AFC's short homing values, `50 mm/s` and
 `300 mm/s²`. Override `scan_speed` and `scan_accel` only when the lane and
 reader mechanics require it.
 An error during homing or return leaves the lane state uncertain and requires a
 physical position check before another load.
+
+## A neighboring spool is read
+
+Check AFC's physical lane indices and forward N20 direction. The first lane of
+each unit skips neighbor clearance. Other lanes pulse their left neighbor
+only when the initial stationary read already finds a UID. No neighbor spool
+assignment or loaded filament is required.
+
+Test the left motor directly with `RFID_HUB_MOTOR_TEST` and adjust the global
+`neighbor_clear_time` for the actual rotation needed to move the tag out of
+range. Watch for a roller slipping or a spool stalling. This is one timed
+clearance attempt and does not prove UID ownership. The normal stationary read
+test does not perform clearance. Use `RFID_HUB_READ LANE=lane2 SCAN=1` to test
+the complete guarded scan path.
 
 ## Spoolman does not assign a lane
 

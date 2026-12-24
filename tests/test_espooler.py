@@ -121,6 +121,21 @@ def test_output_watchdog_refreshes_are_scheduled_before_stop():
                    for a, b in zip(output, output[1:]))
 
 
+@pytest.mark.parametrize('interval', [.1, .65, .99])
+def test_watchdog_refresh_cannot_postpone_the_requested_stop(interval):
+    lane, reactor, printer, clock, events = setup_motor()
+    lane.espooler.afc_motor_fwd.resend_interval = interval
+    lane.espooler.afc_motor_enb.resend_interval = interval
+    start, stop = pulse_forward(lane, 2., reactor, printer)
+    for name in ('fwd', 'enb'):
+        output = [item for item in events if item[0] == name]
+        assert output[-1] == (name, stop, 0.)
+        assert all(b[1] - a[1] >= .1 - 1e-9
+                   for a, b in zip(output, output[1:]))
+        assert all(b[1] - a[1] <= interval + .1 + 1e-9
+                   for a, b in zip(output, output[1:]))
+
+
 def test_partial_scheduling_failure_requests_shutdown():
     lane, reactor, printer, clock, events = setup_motor()
     lane.espooler.afc_motor_fwd._set_pin.side_effect = RuntimeError('MCU error')

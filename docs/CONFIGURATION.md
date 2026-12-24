@@ -20,9 +20,11 @@ that bridge.
 
 ## Reader sections
 
-Put shared reader settings in `[afc_pn532]`. They apply to every lane and can
-be overridden in an individual `[afc_pn532 <lane>]` section. Lane sections
-normally only need `uart_mcu` and `uart_channel`.
+Put shared reader settings such as `rx_gain`, `tag_parsing`, `scan_distance`,
+`scan_speed`, `scan_accel`, and `debug` in `[afc_pn532]`. These settings can be
+overridden in an individual `[afc_pn532 <lane>]` section. Lane sections normally
+only need `uart_mcu` and `uart_channel`. `neighbor_clear_time` is a global
+setting and has no per-lane override.
 
 The PN532 virtual endstop uses a fixed 20 ms non-blocking poll interval, matching
 Happy Hare's PN532 homing path. It is kept internal because this add-on supports
@@ -68,17 +70,38 @@ for the built-in CBOR decoder and the formats that need an extra library.
 This add-on does not support PrusaTag/SLIX2.
 
 `auto_scan` defaults to `True`. After AFC successfully prepares a lane, the
-add-on performs a stationary read and then a bounded lane scan if needed.
+add-on performs a stationary read, optional left-neighbor clearance, and then
+a bounded lane scan if needed.
 `scan_distance` defaults to 700 mm and sets the maximum forward lane travel
 during that scan. It has no fixed upper limit. Choose a distance verified safe
 for the full lane path, since a larger value can move filament farther into
-shared or toolhead paths. Zero keeps the stationary check only.
+shared or toolhead paths. Zero disables filament scanning. To also disable
+left-neighbor N20 movement, set `neighbor_clear_time: 0`.
 Use `auto_scan: False` to disable the hook. `scan_speed` and `scan_accel` control
 the automatic scan and default to AFC's short homing values, 50 mm/s and
 300 mm/s². PN532 target detection uses an internal 0.5-second timeout. It is
 fixed for this reader implementation and is not exposed as a configuration
 option. If an existing `afc_pn532.cfg` contains `scan_timeout`, remove that
 line manually before restarting Klipper.
+
+`neighbor_clear_time` defaults to 2.0 seconds and is configured only in
+`[afc_pn532]`. If an automatic scan or `RFID_HUB_READ ... SCAN=1` finds a UID
+on its first stationary read, the plugin runs the same unit's left neighboring
+N20 forward at full power for that time. After it stops and settles, the target
+reader checks again. That new UID is used, or a normal forward filament scan
+starts on a miss. The first lane in each unit skips clearance. Set the time to
+zero to disable this behavior. Positive times must be finite and at least
+0.1 seconds. A normal stationary `RFID_HUB_READ` never runs the motor.
+
+Physical order comes from the numeric index in AFC's lane `unit` setting,
+such as `Turtle_1:1`. Configure increasing indices from left to right. Lane
+names, tool mappings, and configuration order do not determine the neighbor.
+Duplicate or missing adjacent indices abort clearance with a diagnostic.
+The left lane does not need a PN532 reader, filament at PREP/LOAD, a Spoolman
+assignment, or a low spool weight. The target lane must have PREP/LOAD and an
+empty physical Hub and toolhead path. Clearance failure aborts the scan before
+any UID is assigned. See [automatic scanning](AUTOMATIC_SCANNING.md) for the
+physical limitations of this check.
 
 `debug` accepts cumulative levels from 0 through 4. Level 0 suppresses optional
 debug details while warnings and errors remain logged. Level 1 records basic
@@ -136,14 +159,17 @@ RFID_HUB_INIT [LANE=<lane>]
 RFID_HUB_READ LANE=<lane>
 RFID_HUB_READ LANE=<lane> SCAN=1
 RFID_HUB_STATUS
-RFID_HUB_MOTOR_TEST LANE=<lane> [DURATION=2]
+RFID_HUB_MOTOR_TEST LANE=<lane> [DURATION=<seconds>]
 ```
 
 The add-on registers only `RFID_HUB_*` commands to keep AFC's command names
 available. Keep the existing `[afc_pn532]` sections and `afc_pn532:<lane>` endstop names.
 
 `RFID_HUB_MOTOR_TEST` runs the named lane's N20 forward/unspooling output at
-full power for the requested duration in seconds, defaulting to 2 seconds.
+full power for the requested duration in seconds. The default is the global
+`neighbor_clear_time`, or 2 seconds when automatic clearance is disabled.
+An explicit `DURATION` applies only to that command and does not change the
+configuration. The command drives the named lane's motor directly.
 It does not move the filament stepper or require a reader, spool assignment,
 low spool weight, or triggered PREP/LOAD sensors. Run it only with safe spool
 clearance. Durations must be finite and at least 0.1 seconds. It refuses a
@@ -181,8 +207,9 @@ commands are logged individually. A command failure is logged and does not
 discard the UID or stop the rest of the available metadata from being applied.
 
 `RFID_HUB_READ LANE=<lane>` is the manual stationary read test. Add `SCAN=1`
-to run the same bounded motion scan used by the automatic post-prep path after
-the stationary read misses. This explicit command does not require AFC's
+to run the same scan used by the automatic post-prep path, including neighbor
+clearance after an initial UID hit and bounded filament motion on a miss.
+This explicit command does not require AFC's
 `prep_active` callback, but it still requires an idle printer, a triggered
 lane prep/load state, an untriggered physical Hub switch, a registered PN532
 endstop, and a safe return path. It does not bypass any of those checks.

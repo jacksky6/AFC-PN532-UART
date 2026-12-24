@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION_HEADER = next(
     line for line in (ROOT / "config/afc_pn532.cfg").read_text(encoding="utf-8").splitlines()
     if line.startswith("# AFC-PN532-UART config-version:"))
+CONFIG_VERSION = int(VERSION_HEADER.rsplit(":", 1)[1])
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Requires Linux shell and symlinks")
@@ -292,7 +293,8 @@ else:
 
     def test_newer_config_is_preserved_without_upgrade_prompt(self):
         self.afc_config.parent.mkdir(parents=True, exist_ok=True)
-        newer = "# AFC-PN532-UART config-version: 8\n# Keep newer settings\n"
+        newer = (f"# AFC-PN532-UART config-version: {CONFIG_VERSION + 1}\n"
+                 "# Keep newer settings\n")
         self.afc_config.write_text(newer)
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
