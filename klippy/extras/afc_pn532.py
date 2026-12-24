@@ -20,6 +20,10 @@ from .afc_pn532_impl import tag_parser
 DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
 DEFAULT_SPOOL_WEIGHT_G = 1000.0
+# Fluidd's AFC reel renders an empty SVG fill as black. Use a valid fully
+# transparent CSS hex color for an unclassified lane instead of an empty
+# string. This remains presentation-only and is not sent to Spoolman.
+EMPTY_FILAMENT_COLOR = '#00000000'
 PROBE_POLL_INTERVAL = 0.020
 STARTUP_CONSOLE_DELAY = 2.0
 MANUAL_SCAN_WAIT = 15.0
@@ -965,11 +969,27 @@ class AFCPN532Manager:
             return 0.
         return limit
 
+    def _set_empty_lane_color(self, lane, reader):
+        """Prevent Fluidd from rendering an empty lane fill as black."""
+        spool_id = getattr(lane, 'spool_id', None)
+        color = getattr(lane, 'color', '')
+        if (spool_id not in (None, '', 0, '0')
+                or (isinstance(color, str)
+                    and color.strip() not in ('', '#'))):
+            return False
+        lane.color = EMPTY_FILAMENT_COLOR
+        lane.multi_color = []
+        lane.color_mode = ''
+        logger.info('[afc_pn532 %s] using transparent color for unclassified lane',
+                    reader.lane)
+        return True
+
     def _auto_scan(self, reader, lane, gcmd):
         if (not reader.initialized or not lane.load_state or not lane.prep_state
                 or lane.tool_loaded or lane.is_direct_hub()
                 or self.afc.function.is_printing(check_movement=True)):
             return
+        self._set_empty_lane_color(lane, reader)
         uid = reader.read_uid()
         if uid:
             self._report_auto_tag(gcmd, reader, uid, None,

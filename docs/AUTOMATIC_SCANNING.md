@@ -71,10 +71,12 @@ plugin cannot measure slip, slack, or the merge position. It does not use
   is still sent to Spoolman lookup. A matching existing spool can therefore be
   assigned without a successful rich-tag read. Failed rich reads cannot supply
   metadata for creating a new spool.
-- AFC has no separate unknown-filament style. When a lane is loaded and
-  prepared but has no color, its normal lane status still gives Fluidd a reel
-  component while the filament fill remains blank. The adapter leaves this
-  color empty until Spoolman or a parsed tag supplies a real color.
+- AFC has no separate unknown-filament style. Fluidd's reel component treats
+  an empty SVG fill as black, so before an automatic scan the adapter uses the
+  valid fully transparent color `#00000000` for a lane with no spool assignment
+  or real color. The line still shows a reel while its filament fill remains
+  invisible. Spoolman or a parsed tag replaces this live display value when a
+  real color is available.
 - If motion fails, a sensor clears, or return fails, check the filament
   position before continuing. The plugin cannot infer a safe return from an
   unknown position.

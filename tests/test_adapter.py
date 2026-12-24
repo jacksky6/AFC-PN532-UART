@@ -648,6 +648,7 @@ def _scan_setup(*, parked=False, replies=((None, None), ("ABCD", None))):
     lane = SimpleNamespace(
         name="lane1", last_prep_time=9., prep_active=False, prep_state=True, load_state=True,
         loaded_to_hub=parked, load_to_hub=parked, dist_hub=80., tool_loaded=False,
+        spool_id=None, color="", multi_color=[], color_mode="",
         unit_obj=SimpleNamespace(type="Box_Turtle"), is_direct_hub=lambda: False,
         hub_obj=SimpleNamespace(switch_pin="pin", is_virtual_pin=lambda: False, state=False),
         drive_stepper=None, do_enable=MagicMock(), move=MagicMock(),
@@ -805,6 +806,26 @@ def test_automatic_prep_scan_uses_stationary_tag_without_moving_lane():
     manager._auto_scan(reader, lane, manager.gcode)
     lane.home_to.assert_not_called()
     manager._report_auto_tag.assert_called_once_with(manager.gcode, reader, "ABCD", None, parse_on_miss=True)
+
+
+def test_automatic_scan_uses_transparent_color_for_unclassified_lane():
+    from extras.afc_pn532 import EMPTY_FILAMENT_COLOR
+    manager, lane, reader = _scan_setup()
+
+    manager._auto_scan(reader, lane, manager.gcode)
+
+    assert lane.color == EMPTY_FILAMENT_COLOR
+
+
+def test_transparent_color_does_not_replace_existing_spool_or_real_color():
+    from extras.afc_pn532 import EMPTY_FILAMENT_COLOR
+    for changes in ({"spool_id": 16}, {"color": "#00FF00"}):
+        manager, lane, reader = _scan_setup()
+        vars(lane).update(changes)
+
+        manager._auto_scan(reader, lane, manager.gcode)
+
+        assert lane.color != EMPTY_FILAMENT_COLOR
 
 
 def test_automatic_static_read_parses_directly_when_spoolman_is_disabled():
