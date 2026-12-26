@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'klippy'))
 
-from extras.afc_pn532_impl.espooler import pulse_forward, validate_duration
+from extras.afc_pn532_impl.espooler import pulse_forward, pulse_reverse, validate_duration
 
 
 def setup_motor():
@@ -17,7 +17,7 @@ def setup_motor():
 
     def pause(deadline):
         # The stop must already be queued before the first cooperative wait.
-        assert any(item[0] == 'fwd' and item[2] == 0. for item in events)
+        assert any(item[0] in ('fwd', 'rwd') and item[2] == 0. for item in events)
         clock.now = deadline
     reactor.pause = MagicMock(side_effect=pause)
 
@@ -47,6 +47,11 @@ def setup_motor():
         espooler.set_enable_pin(when, 1.)
         espooler.afc_motor_fwd._set_pin(when, value)
     espooler.move_forwards = MagicMock(side_effect=move_forwards)
+
+    def move_reverse(when, value):
+        espooler.set_enable_pin(when, 1.)
+        espooler.afc_motor_rwd._set_pin(when, value)
+    espooler.move_reverse = MagicMock(side_effect=move_reverse)
     printer = MagicMock()
     printer.is_shutdown.return_value = False
     lane = SimpleNamespace(name='lane1', espooler=espooler, weight=1000.,
@@ -139,6 +144,43 @@ def test_optional_reverse_and_enable_outputs_can_be_absent():
     lane.espooler.afc_motor_rwd = lane.espooler.afc_motor_enb = None
     start, stop = pulse_forward(lane, .1, reactor, printer)
     assert events == [('fwd', start, .5), ('fwd', stop, 0.)]
+
+
+def test_matching_reverse_pulse_refreshes_only_reverse_and_enable():
+    lane, reactor, printer, clock, events = setup_motor()
+    lane.espooler.afc_motor_rwd.resend_interval = .25
+    start, stop = pulse_reverse(lane, .6, reactor, printer, speed=.7)
+    assert stop - start == pytest.approx(.6)
+    assert events[:2] == [('enb', start, 1.), ('rwd', start, .7)]
+    assert ('rwd', start + .25, .7) in events
+    assert events[-2:] == [('rwd', stop, 0.), ('enb', stop, 0.)]
+    assert clock.now + 100. >= stop + .2
+    lane.espooler.afc_motor_fwd._set_pin.assert_not_called()
+    lane.move.assert_not_called()
+
+
+@pytest.mark.parametrize('problem', ['missing', 'no_pwm', 'no_method'])
+def test_paired_clearance_checks_rewind_before_forward(problem):
+    lane, reactor, printer, clock, events = setup_motor()
+    if problem == 'missing':
+        lane.espooler.afc_motor_rwd = None
+    elif problem == 'no_pwm':
+        lane.espooler.afc_motor_rwd.is_pwm = False
+    else:
+        del lane.espooler.move_reverse
+    with pytest.raises(ValueError, match='reverse N20'):
+        pulse_forward(lane, .6, reactor, printer, require_reverse=True)
+    assert not events
+    printer.invoke_shutdown.assert_not_called()
+
+
+def test_rewind_rechecks_motor_after_forward_pulse():
+    lane, reactor, printer, clock, events = setup_motor()
+    pulse_forward(lane, .6, reactor, printer, require_reverse=True)
+    lane.espooler.afc_motor_fwd.last_value = 1.
+    with pytest.raises(ValueError, match='active'):
+        pulse_reverse(lane, .6, reactor, printer)
+    lane.espooler.move_reverse.assert_not_called()
 
 
 def test_output_watchdog_refreshes_are_scheduled_before_stop():

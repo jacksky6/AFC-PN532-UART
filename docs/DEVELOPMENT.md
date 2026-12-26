@@ -19,8 +19,10 @@ older UART branches or unrelated upstream branches.
 - Resolve a scan's left neighbor from AFC unit membership and physical lane
   indices. Keep the enable switch, N20 duration, and PWM duty global, and
   preserve motion-free static reads. Neighbor clearance is disabled by default.
-- Queue N20 stop times before yielding and refuse busy motor outputs. Never
-  condition neighbor clearance on spool weight or inserted filament.
+- Check both N20 directions before a paired clearance. Queue each pulse's
+  stop before yielding and recheck output ownership before reversing. Keep
+  the independent motor test forward-only. Never condition neighbor clearance
+  on spool weight or inserted filament.
 - Chain the configured AFC post-prep macro before the PN532 scan.
 - Preserve a successfully read UID when rich tag capture or parsing fails.
 - Match native Spoolman tags and legacy UID fields without assigning ambiguous

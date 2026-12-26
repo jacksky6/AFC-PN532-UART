@@ -1,4 +1,4 @@
-# Timed use of AFC's existing BoxTurtle forward-assist output.
+# Timed use of AFC's existing BoxTurtle spool motor outputs.
 # Copyright (C) 2026 jacksky6
 # This file may be distributed under the GNU GPLv3 license or any later version.
 
@@ -28,25 +28,40 @@ def validate_speed(value):
     return value
 
 
-def pulse_forward(lane, duration, reactor, printer,
-                  speed=DEFAULT_NEIGHBOR_CLEAR_SPEED):
-    """Queue a forward PWM pulse, then wait cooperatively for its end.
+def _output(lane, speed, reverse):
+    espooler = getattr(lane, 'espooler', None)
+    direction = 'reverse' if reverse else 'forward'
+    motor = getattr(espooler, 'afc_motor_rwd' if reverse else 'afc_motor_fwd', None)
+    move = getattr(espooler, 'move_reverse' if reverse else 'move_forwards', None)
+    if motor is None or not callable(move):
+        raise ValueError('%s has no %s N20 output' % (lane.name, direction))
+    if not motor.is_pwm and speed != 1.:
+        raise ValueError('%s %s N20 requires pwm: True for SPEED below 1' %
+                         (lane.name, direction))
+    return motor, move
 
-    Use the same MCU scheduling interface as AFC's do_assist_move, without its
-    spool-weight threshold. Queue the stop before yielding the reactor. No
-    filament stepper is used, and the pulse is never followed by rewind.
-    """
+
+def pulse_forward(lane, duration, reactor, printer,
+                  speed=DEFAULT_NEIGHBOR_CLEAR_SPEED, *, require_reverse=False):
+    """Check the rewind output before paying out slack during clearance."""
+    if require_reverse:
+        _output(lane, speed, reverse=True)
+    return _pulse(lane, duration, reactor, printer, speed, reverse=False)
+
+
+def pulse_reverse(lane, duration, reactor, printer,
+                  speed=DEFAULT_NEIGHBOR_CLEAR_SPEED):
+    return _pulse(lane, duration, reactor, printer, speed, reverse=True)
+
+
+def _pulse(lane, duration, reactor, printer, speed, *, reverse):
+    """Queue the selected output and its stop before yielding the reactor."""
     validate_duration(duration)
     validate_speed(speed)
-    espooler = getattr(lane, 'espooler', None)
-    forward = getattr(espooler, 'afc_motor_fwd', None)
-    if forward is None:
-        raise ValueError('%s has no forward N20 output' % lane.name)
-    if not forward.is_pwm and speed != 1.:
-        raise ValueError('%s forward N20 requires pwm: True for SPEED below 1' %
-                         lane.name)
+    motor, move = _output(lane, speed, reverse)
+    espooler = lane.espooler
     pins = [pin for pin in (
-        forward, espooler.afc_motor_rwd, espooler.afc_motor_enb)
+        espooler.afc_motor_fwd, espooler.afc_motor_rwd, espooler.afc_motor_enb)
         if pin is not None]
     now = espooler.mcu.estimated_print_time(reactor.monotonic())
     if any(pin.last_value != 0. or pin.last_print_time > now for pin in pins):
@@ -61,10 +76,10 @@ def pulse_forward(lane, duration, reactor, printer,
     try:
         # Do not call AFC assist()/kick-start. Its optional full-power start
         # would defeat the requested low speed, especially on short pulses.
-        espooler.move_forwards(start, speed)
+        move(start, speed)
         # Honor AFC's optional MCU output watchdog. The AFC resend callback
         # sees the final queued zero, so refreshes must be queued here too.
-        for pin, value in ((forward, speed), (espooler.afc_motor_enb, 1.)):
+        for pin, value in ((motor, speed), (espooler.afc_motor_enb, 1.)):
             if pin is None or not pin.resend_interval:
                 continue
             refresh = start + pin.resend_interval
@@ -74,7 +89,7 @@ def pulse_forward(lane, duration, reactor, printer,
             while refresh < stop - PIN_MIN_TIME:
                 pin._set_pin(refresh, value, is_resend=True)
                 refresh += pin.resend_interval
-        forward._set_pin(stop, 0.)
+        motor._set_pin(stop, 0.)
         espooler.set_enable_pin(stop, 0.)
     except Exception:
         # A partial queue cannot be safely recovered by a later host callback.
