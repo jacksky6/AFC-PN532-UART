@@ -21,9 +21,19 @@ the target reader reads again. The duration measures the powered interval.
 There is no motor position feedback or active brake, and a spool can coast
 after power is removed. A UID from the second read continues through normal
 processing.
-A miss continues with the normal forward filament scan. Only one clearance
-pulse is performed per scan. The neighbor is left with a little slack and is
-not rewound afterward.
+A miss continues with the normal forward filament scan. If the left N20
+ran forward, it rewinds once at the same PWM duty for the same powered time.
+The rewind follows a stationary read or the target lane's completed return,
+including a full-distance miss. With the defaults, the N20 runs for 0.6 s
+in each direction at 50% duty. Matching pulses take up slack, but inertia
+and slip can change the final position.
+
+If the stationary reread finds a UID and a Spoolman miss could require
+a deep read, the scanner waits up to 5 seconds for the UID lookup. It
+finishes any required tag read before rewinding. A timeout is logged and
+the late result is discarded so it cannot trigger a read after rewind.
+Writes to Spoolman can finish in the background. Moving scans already
+read the tag before returning and do not wait for Spoolman.
 
 The neighbor is selected by physical AFC lane index within the same unit.
 Each unit's first lane skips clearance. For two four-lane units named lane1-4
@@ -33,12 +43,13 @@ right. Ambiguous indices or a missing adjacent index cause an error.
 
 The neighbor may have a spool resting on its tray without any filament loaded.
 Its PREP/LOAD sensors, Spoolman assignment, and weight are therefore ignored
-for this pulse. Its motor must be idle and configured for forward operation.
+for both pulses. Its motor must be idle and support both directions.
 The target lane must have PREP/LOAD, and the physical Hub and toolhead path
 must be empty. Printing, pauses, toolchanges, and active prep work prevent the
-pulse. Target sensors and path safety are checked again after the pulse.
-If clearance cannot run safely, the scan stops without accepting the initial
-UID or starting a filament scan.
+pulses. The plugin checks both outputs before releasing slack and checks
+the target sensors, shared path and motor again before rewinding. An unsafe
+path, failed move or shutdown stops the sequence. Check for slack after an
+interrupted scan. The plugin never queues a delayed rewind for a later scan.
 
 This is a physical attempt to move an interfering tag out of range. The plugin
 does not infer tag ownership, compare UID aliases, or prove that a particular
@@ -50,7 +61,7 @@ All three neighbor settings are global and cannot be overridden by a reader
 section. Set `neighbor_clearance: False` to disable clearance. A zero time
 also disables it. `RFID_HUB_READ` without `SCAN=1` remains motion-free. Use
 `RFID_HUB_MOTOR_TEST LANE=lane1 DURATION=0.6 SPEED=0.5` to test the named motor
-independently before relying on this behavior. The test remains available
+independently before relying on this behavior. The forward-only test remains available
 when automatic neighbor clearance is disabled.
 
 ## Hub and scan direction

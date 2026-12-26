@@ -18,9 +18,9 @@ AFC source files and does not require Happy Hare.
 - Optional direct AFC lane updates when Spoolman lookup is disabled. Missing tag
   fields are ignored and existing Spoolman assignments are protected.
 - Automatic, bounded lane scanning after successful AFC preparation.
-- Optional timed left-neighbor N20 clearance after an initial stationary tag
-  hit, disabled by default, with an adjustable PWM duty and a separate
-  forward-motor test command.
+- Optional left-neighbor N20 clearance after an initial stationary tag hit.
+  The motor rewinds at the same duty and duration after the scan. Clearance
+  defaults to off. A separate motor test runs forward only.
 
 I2C, SPI, host USB-to-TTL serial adapters, EMU, reader sharing, tag writing,
 and ISO 15693 / SLIX2 are outside this project's scope.

@@ -97,19 +97,21 @@ neighbor_clear_speed: 0.5
 `neighbor_clearance` is the explicit enable switch and defaults to `False`.
 Enable it when neighboring tags interfere. Installations with no such
 interference can keep the normal scan behavior without a neighboring motor
-pulse. `neighbor_clear_time` is the powered interval in seconds and defaults
+pulse. `neighbor_clear_time` is the powered interval per direction in seconds and defaults
 to 0.6. Positive values must be finite and at least 0.1 seconds. Zero also
 disables clearance. `neighbor_clear_speed` is a finite PWM duty above 0
 through 1, defaulting to 0.5 for 50% duty. This is an electrical duty setting,
 and actual RPM depends on motor and load. Values below 1 require AFC
-`pwm: True` on the motor lane. The plugin keeps AFC's configured PWM cycle
+`pwm: True` for both motor directions. The plugin keeps AFC's configured PWM cycle
 time and skips its optional full-power kick-start for these pulses.
 
 When enabled, if an automatic scan or `RFID_HUB_READ ... SCAN=1` finds a UID
 on its first stationary read, the plugin runs the same unit's left neighboring
 N20 forward at the configured duty and time, then checks the target reader
 again. That new UID is used, or a normal forward filament scan starts on a
-miss. The first lane in each unit skips clearance. A normal stationary
+miss. Once the target read and any return movement finish, the same motor
+rewinds once with the same settings, even if the scan found no tag.
+The first lane in each unit skips clearance. A normal stationary
 `RFID_HUB_READ` never runs the motor.
 
 Physical order comes from the numeric index in AFC's lane `unit` setting,
@@ -118,8 +120,8 @@ names, tool mappings, and configuration order do not determine the neighbor.
 Duplicate or missing adjacent indices abort clearance with a diagnostic.
 The left lane does not need a PN532 reader, filament at PREP/LOAD, a Spoolman
 assignment, or a low spool weight. The target lane must have PREP/LOAD and an
-empty physical Hub and toolhead path. Clearance failure aborts the scan before
-any UID is assigned. See [automatic scanning](AUTOMATIC_SCANNING.md) for the
+empty physical Hub and toolhead path. A missing or unsuitable reverse output
+prevents the initial pulse. See [automatic scanning](AUTOMATIC_SCANNING.md) for the
 physical limitations of this check.
 
 `debug` accepts cumulative levels from 0 through 4. Level 0 suppresses optional
@@ -201,8 +203,8 @@ The plugin uses AFC's existing motor interfaces without modifying AFC. Start
 and stop are queued on the MCU before the plugin yields. The time is the
 powered interval, and there is no feedback measuring physical spool rotation
 or final rest. A 0.2-second settling wait follows the scheduled output-off
-time. Motor and spool inertia can cause additional coasting. No reverse
-pulse, rewind, or active braking is added. A
+time. Motor and spool inertia can cause additional coasting. The standalone
+motor test runs forward only and applies no active brake. A
 failure while scheduling requests Klipper shutdown to avoid leaving a
 partially scheduled motor output running. N20 outputs must use zero as their
 shutdown value.

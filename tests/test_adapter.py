@@ -5,7 +5,7 @@ import struct
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -910,21 +910,130 @@ def test_neighbor_clearance_rereads_before_assigning_without_neighbor_filament()
     sequence.attach_mock(manager._pulse_motor, 'pulse')
     sequence.attach_mock(manager._report_auto_tag, 'report')
     manager._auto_scan(reader, lane, manager.gcode)
-    manager._pulse_motor.assert_called_once_with(neighbor, 2.)
-    assert [call[0] for call in sequence.mock_calls] == ['uid', 'pulse', 'uid', 'report']
+    assert manager._pulse_motor.call_args_list == [
+        call(neighbor, 2., .5, require_reverse=True),
+        call(neighbor, 2., .5, reverse=True)]
+    assert [item[0] for item in sequence.mock_calls] == [
+        'uid', 'pulse', 'uid', 'report', 'pulse']
     assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
     lane.home_to.assert_not_called()
     lane.move.assert_not_called()
 
 
-def test_neighbor_reread_miss_starts_normal_forward_scan():
+@pytest.mark.parametrize('homed', [True, False])
+def test_neighbor_rewinds_after_target_returns_on_hit_or_miss(homed):
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    manager.neighbor_clear_time = .6
+    manager.neighbor_clear_speed = .7
+    reader.read_uid.side_effect = ['NOISE', None]
+    lane.home_to.return_value = (homed, 17.5 if homed else -200., False)
+    events = MagicMock()
+    events.attach_mock(manager._pulse_motor, 'pulse')
+    events.attach_mock(lane.home_to, 'home')
+    events.attach_mock(lane.move, 'retract')
+    events.attach_mock(lane.do_enable, 'enable')
+    events.attach_mock(manager.printer.lookup_object.return_value.wait_moves, 'wait')
+    # Klipper can keep idle_timeout in Printing while this scan owns the mutex.
+    manager.afc.function.is_printing = lambda check_movement=False: (
+        check_movement and lane.move.called)
+    manager._auto_scan(reader, lane, manager.gcode)
+    assert [item[0] for item in events.mock_calls] == [
+        'pulse', 'enable', 'home', 'retract', 'enable', 'wait', 'pulse']
+    assert manager._pulse_motor.call_args_list == [
+        call(neighbor, .6, .7, require_reverse=True),
+        call(neighbor, .6, .7, reverse=True)]
+    assert lane.move.call_args.args[0] == (-17.5 if homed else -200.)
+    if homed:
+        assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
+    else:
+        manager._report_auto_tag.assert_not_called()
+
+
+def test_neighbor_rewinds_after_stationary_miss_with_zero_scan_distance():
     manager, lane, reader, neighbor = _neighbor_scan_setup()
     reader.read_uid.side_effect = ['NOISE', None]
+    reader.scan_distance = 0.
     manager._auto_scan(reader, lane, manager.gcode)
-    manager._pulse_motor.assert_called_once_with(neighbor, 2.)
-    lane.home_to.assert_called_once()
-    lane.move.assert_called_once()
-    assert manager._report_auto_tag.call_args.args[2] == 'TARGET'
+    lane.home_to.assert_not_called()
+    assert manager._pulse_motor.call_args_list == [
+        call(neighbor, 2., .5, require_reverse=True),
+        call(neighbor, 2., .5, reverse=True)]
+
+
+@pytest.mark.parametrize('problem', ['home', 'return', 'shutdown', 'hub', 'load',
+                                     'print', 'paused', 'prep'])
+def test_neighbor_never_rewinds_on_unsafe_return(problem):
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.side_effect = ['NOISE', None]
+    if problem == 'home':
+        lane.home_to.return_value = (False, 0., True)
+
+    def on_return(*args, **kwargs):
+        if problem == 'return':
+            raise RuntimeError('failed return')
+        if problem == 'shutdown':
+            manager.printer.is_shutdown.return_value = True
+        if problem == 'hub':
+            lane.hub_obj.state = True
+        if problem == 'load':
+            lane.load_state = False
+        if problem == 'print':
+            manager.afc.function.is_printing = lambda **kw: True
+        if problem == 'paused':
+            manager.afc.function.is_paused = lambda: True
+        if problem == 'prep':
+            neighbor.prep_active = True
+    lane.move.side_effect = on_return
+    with pytest.raises((AFCPN532Error, RuntimeError)):
+        manager._auto_scan(reader, lane, manager.gcode)
+    manager._pulse_motor.assert_called_once_with(neighbor, 2., .5, require_reverse=True)
+
+
+@pytest.mark.parametrize('result', ['hit', 'miss', 'timeout'])
+def test_neighbor_waits_for_stationary_spool_lookup_and_possible_rich_read(result):
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    reader.read_uid.side_effect = ['NOISE', 'ABCD']
+    reader.last_uid = 'ABCD'
+    manager.spoolman_lookup = True
+    manager.spoolman_rfid_key = 'rfid'
+    manager._lookup_generation = {}
+    del manager._report_auto_tag
+    events = []
+    manager._pulse_motor.side_effect = lambda *args, **kw: events.append(
+        'rewind' if kw.get('reverse') else 'forward')
+    manager.afc.spool = MagicMock()
+    matches = [{'id': 12, 'tags': [{'uid': 'ABCD'}]}]
+    manager.afc.moonraker = moonraker = _FakeMoonraker(
+        [matches] if result == 'hit' else [[], []])
+    moonraker._write_queue = MagicMock()
+    done = manager.reactor.completion.return_value
+
+    def run_worker():
+        worker, args = moonraker._write_queue.put_nowait.call_args.args[0]
+        worker(*args)
+
+    def wait(deadline):
+        assert deadline > manager.reactor.monotonic()
+        events.append('lookup')
+        if result == 'timeout':
+            return None
+        run_worker()
+        completion, response = manager.reactor.async_complete.call_args.args
+        assert completion is done
+        return response
+
+    done.wait.side_effect = wait
+    reader.read_tag.side_effect = lambda **kw: (events.append('deep') or 'ABCD', {})
+    manager._auto_scan(reader, lane, manager.gcode)
+    if result == 'timeout':
+        run_worker()  # A late miss must never read after the neighbor returned.
+    manager.reactor.register_async_callback.assert_not_called()
+    assert events == ['forward', 'lookup'] + (['deep'] if result == 'miss' else []) + ['rewind']
+    if result == 'hit':
+        manager.afc.spool.set_spoolID.assert_called_once_with(lane, 12, gcmd='callback')
+    else:
+        manager.afc.spool.set_spoolID.assert_not_called()
+    lane.home_to.assert_not_called()
 
 
 def test_initial_stationary_miss_never_pulses_neighbor():
@@ -1023,7 +1132,7 @@ def test_neighbor_motor_failure_does_not_accept_initial_uid_or_move_filament():
 def test_sensor_loss_during_neighbor_pulse_aborts_before_reread():
     manager, lane, reader, neighbor = _neighbor_scan_setup()
     reader.read_uid.return_value = 'NOISE'
-    manager._pulse_motor.side_effect = lambda *args: setattr(lane, 'load_state', False)
+    manager._pulse_motor.side_effect = lambda *args, **kw: setattr(lane, 'load_state', False)
     with pytest.raises(AFCPN532Error):
         manager._auto_scan(reader, lane, manager.gcode)
     reader.read_uid.assert_called_once()
@@ -1073,7 +1182,22 @@ def test_pulse_motor_passes_global_pwm_duty_to_afc_helper(monkeypatch):
     monkeypatch.setattr('extras.afc_pn532.pulse_forward', pulse)
     manager._pulse_motor(lane, .4)
     pulse.assert_called_once_with(
-        lane, .4, manager.reactor, manager.printer, speed=.5)
+        lane, .4, manager.reactor, manager.printer, speed=.5, require_reverse=False)
+
+
+def test_paired_pulses_use_opposite_outputs_and_the_same_settings(monkeypatch):
+    manager, lane, reader, neighbor = _neighbor_scan_setup()
+    del manager._pulse_motor
+    reader.read_uid.side_effect = ['NOISE', 'TARGET']
+    forward = MagicMock(return_value=(1., 3.))
+    reverse = MagicMock(return_value=(4., 6.))
+    monkeypatch.setattr('extras.afc_pn532.pulse_forward', forward)
+    monkeypatch.setattr('extras.afc_pn532.pulse_reverse', reverse)
+    manager._auto_scan(reader, lane, manager.gcode)
+    forward.assert_called_once_with(neighbor, 2., manager.reactor, manager.printer,
+                                    speed=.5, require_reverse=True)
+    reverse.assert_called_once_with(neighbor, 2., manager.reactor, manager.printer,
+                                    speed=.5)
 
 
 def test_stationary_read_remains_motion_free_on_non_first_lane():
@@ -1285,7 +1409,8 @@ def test_automatic_prep_scan_uses_stationary_tag_without_moving_lane():
     reader.read_uid.return_value = "ABCD"
     manager._auto_scan(reader, lane, manager.gcode)
     lane.home_to.assert_not_called()
-    manager._report_auto_tag.assert_called_once_with(manager.gcode, reader, "ABCD", None, parse_on_miss=True)
+    manager._report_auto_tag.assert_called_once_with(
+        manager.gcode, reader, "ABCD", None, parse_on_miss=True, before_rewind=False)
 
 
 def test_automatic_scan_uses_transparent_color_for_unclassified_lane():

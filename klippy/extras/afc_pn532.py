@@ -18,7 +18,7 @@ from .afc_pn532_impl.log import configure_logger, logger
 from .afc_pn532_impl import tag_parser
 from .afc_pn532_impl.espooler import (
     DEFAULT_NEIGHBOR_CLEAR_TIME, DEFAULT_NEIGHBOR_CLEAR_SPEED,
-    pulse_forward, validate_duration, validate_speed)
+    pulse_forward, pulse_reverse, validate_duration, validate_speed)
 
 DEFAULT_SCAN_DISTANCE = 700.0
 DEFAULT_SCAN_TIMEOUT = 0.5
@@ -33,6 +33,7 @@ EMPTY_FILAMENT_COLOR = '#00000000'
 PROBE_POLL_INTERVAL = 0.020
 STARTUP_CONSOLE_DELAY = 2.0
 MANUAL_SCAN_WAIT = 15.0
+NEIGHBOR_LOOKUP_TIMEOUT = 5.0
 RX_GAIN_DB = (18, 23, 33, 38, 43, 48)
 CMD_INIT = 'RFID_HUB_INIT'
 CMD_READ = 'RFID_HUB_READ'
@@ -779,11 +780,11 @@ class AFCPN532Manager:
         else:
             self._dispatch_reader_read(gcmd, reader)
 
-    def _check_motor_idle(self, lane):
+    def _check_motor_idle(self, lane, *, after_return=False):
         afc = self.afc
         drive = lane.drive_stepper or lane
         if (self.printer.is_shutdown()
-                or afc.function.is_printing(check_movement=True)
+                or afc.function.is_printing(check_movement=not after_return)
                 or afc.function.is_paused()
                 or getattr(afc, 'in_toolchange', False)
                 or any(item.prep_active for item in afc.lanes.values())
@@ -795,18 +796,25 @@ class AFCPN532Manager:
         if getattr(lane.unit_obj, 'type', None) != 'Box_Turtle':
             raise AFCPN532Error('N20 control supports BoxTurtle lanes only')
 
-    def _pulse_motor(self, lane, duration, speed=None):
-        self._check_motor_idle(lane)
+    def _pulse_motor(self, lane, duration, speed=None, *, reverse=False,
+                     require_reverse=False):
+        self._check_motor_idle(lane, after_return=reverse)
         if speed is None:
             speed = self.neighbor_clear_speed
-        logger.info('[afc_pn532 %s] N20 forward pulse requested '
-                    'duration=%.3f s speed=%.3f', lane.name, duration, speed)
+        direction = 'reverse' if reverse else 'forward'
+        logger.info('[afc_pn532 %s] N20 %s pulse requested '
+                    'duration=%.3f s speed=%.3f', lane.name, direction, duration, speed)
         requested_at = self.reactor.monotonic()
-        start, stop = pulse_forward(
-            lane, duration, self.reactor, self.printer, speed=speed)
-        logger.info('[afc_pn532 %s] N20 forward pulse complete '
+        if reverse:
+            start, stop = pulse_reverse(
+                lane, duration, self.reactor, self.printer, speed=speed)
+        else:
+            start, stop = pulse_forward(
+                lane, duration, self.reactor, self.printer, speed=speed,
+                require_reverse=require_reverse)
+        logger.info('[afc_pn532 %s] N20 %s pulse complete '
                     'scheduled_start=%.3f scheduled_stop=%.3f '
-                    'host_elapsed=%.3f s', lane.name, start, stop,
+                    'host_elapsed=%.3f s', lane.name, direction, start, stop,
                     self.reactor.monotonic() - requested_at)
 
     def cmd_motor_test(self, gcmd):
@@ -1084,8 +1092,8 @@ class AFCPN532Manager:
             raise AFCPN532Error('missing adjacent AFC lane index before %s' % lane.name)
         return neighbor
 
-    def _check_neighbor_path(self, lane):
-        self._check_motor_idle(lane)
+    def _check_neighbor_path(self, lane, *, after_return=False):
+        self._check_motor_idle(lane, after_return=after_return)
         hub = lane.hub_obj
         if (not lane.prep_state or not lane.load_state
                 or not hub or not getattr(hub, 'switch_pin', None)
@@ -1094,21 +1102,15 @@ class AFCPN532Manager:
             raise AFCPN532Error('neighbor clearance requires target PREP/LOAD '
                                 'and an empty physical Hub and toolhead path')
 
-    def _clear_neighbor(self, reader, lane, gcmd, uid):
-        if not self.neighbor_clearance or not self.neighbor_clear_time:
-            return uid
-        neighbor = self._left_neighbor(lane)
-        if neighbor is None:
-            return uid
+    def _clear_neighbor(self, reader, lane, gcmd, uid, neighbor, duration, speed):
         self._check_neighbor_path(lane)
         self._debug_report(
             reader, gcmd, 'stationary UID=%s; clearing left neighbor %s '
             'for %.3f s at speed=%.3f' % (
-                uid, neighbor.name, self.neighbor_clear_time,
-                self.neighbor_clear_speed))
+                uid, neighbor.name, duration, speed))
         # A tray can hold a spool with no filament inserted. Do not gate the
         # neighboring motor on its PREP/LOAD sensors, weight, or spool_id.
-        self._pulse_motor(neighbor, self.neighbor_clear_time)
+        self._pulse_motor(neighbor, duration, speed, require_reverse=True)
         self._check_neighbor_path(lane)
         fresh_uid = reader.read_uid()
         self._debug_report(reader, gcmd, 'left-neighbor clearance reread UID=%s' %
@@ -1122,13 +1124,33 @@ class AFCPN532Manager:
             return
         self._set_empty_lane_color(lane, reader)
         uid = reader.read_uid()
-        if uid:
-            uid = self._clear_neighbor(reader, lane, gcmd, uid)
+        duration, speed = self.neighbor_clear_time, self.neighbor_clear_speed
+        neighbor = (self._left_neighbor(lane)
+                    if uid and self.neighbor_clearance and duration else None)
+        if neighbor is not None:
+            uid = self._clear_neighbor(reader, lane, gcmd, uid, neighbor, duration, speed)
         if uid:
             self._report_auto_tag(gcmd, reader, uid, None,
-                                  parse_on_miss=reader.tag_parsing)
-            return
+                                  parse_on_miss=reader.tag_parsing,
+                                  before_rewind=neighbor is not None)
+        else:
+            self._moving_scan(reader, lane, gcmd)
 
+        # Only a normal return (including a miss) permits another motor move.
+        # Klipper keeps idle_timeout in Printing while we hold the G-code
+        # mutex. Drain our own motion directly and still check print_stats.
+        if neighbor is not None:
+            if self.printer.is_shutdown():
+                raise AFCPN532Error('shutdown before left-neighbor rewind')
+            self.printer.lookup_object('toolhead').wait_moves()
+            self._check_neighbor_path(lane, after_return=True)
+            self._debug_report(
+                reader, gcmd, 'rewinding left neighbor %s for %.3f s at speed=%.3f'
+                % (neighbor.name, duration, speed))
+            self._pulse_motor(neighbor, duration, speed, reverse=True)
+
+    def _moving_scan(self, reader, lane, gcmd):
+        uid = None
         travel = self._scan_travel(lane, reader)
         if not travel:
             logger.info('[afc_pn532 %s] no safe travel for a moving scan', reader.lane)
@@ -1189,7 +1211,8 @@ class AFCPN532Manager:
             logger.info('[afc_pn532 %s] no readable tag within %.1f mm',
                         reader.lane, abs(travel))
 
-    def _report_auto_tag(self, gcmd, reader, uid, metadata, parse_on_miss=False):
+    def _report_auto_tag(self, gcmd, reader, uid, metadata, parse_on_miss=False,
+                         before_rewind=False):
         # With Spoolman disabled, rich parsing is the primary path. If the
         # lookup service is unavailable, fall back to the same local parse.
         if metadata is None and not self.spoolman_lookup:
@@ -1202,8 +1225,10 @@ class AFCPN532Manager:
         self._respond_info(gcmd, '[afc_pn532 %s] UID=%s' % (reader.lane, uid))
         self._report_tag_metadata(gcmd, reader, metadata)
         if self.spoolman_lookup:
+            wait_for_read = before_rewind and parse_on_miss
             queued = self.lookup_spool(reader, uid, metadata,
-                                       parse_on_miss=parse_on_miss)
+                                       parse_on_miss=parse_on_miss,
+                                       wait_for_read=wait_for_read)
             if not queued and metadata is None:
                 self._debug_report(reader, gcmd,
                                    'deep tag read started (Spoolman unavailable)')
@@ -1212,7 +1237,7 @@ class AFCPN532Manager:
                 self._debug_report(reader, gcmd,
                                    self._deep_read_result(parsed_uid, metadata))
                 self._report_tag_metadata(gcmd, reader, metadata)
-            elif queued:
+            elif queued and not wait_for_read:
                 self._debug_report(reader, gcmd,
                                    'Spoolman lookup queued for UID=%s' % uid)
         else:
@@ -1440,7 +1465,8 @@ class AFCPN532Manager:
     def _spool_list(result):
         return result if isinstance(result, list) else []
 
-    def lookup_spool(self, reader, uid, metadata=None, *, parse_on_miss=False):
+    def lookup_spool(self, reader, uid, metadata=None, *, parse_on_miss=False,
+                     wait_for_read=False):
         afc = self.afc or self.printer.lookup_object('AFC', None)
         moonraker = getattr(afc, 'moonraker', None) if afc is not None else None
         lane = getattr(afc, 'lanes', {}).get(reader.lane) if afc else None
@@ -1450,15 +1476,28 @@ class AFCPN532Manager:
         generation = self._lookup_generation.get(reader.lane, 0) + 1
         self._lookup_generation[reader.lane] = generation
         previous_spool_id = getattr(lane, 'spool_id', None)
+        # A stationary miss may still need the antenna. Keep the left tag
+        # clear through that read, but leave all HTTP work on AFC's worker.
+        completion = self.reactor.completion() if wait_for_read else None
         moonraker._write_queue.put_nowait((self._lookup_spool_worker,
                                            (moonraker, lane, reader, uid, metadata,
                                             generation, previous_spool_id,
-                                            parse_on_miss)))
+                                            parse_on_miss, completion)))
+        if completion is not None:
+            matches = completion.wait(self.reactor.monotonic() + NEIGHBOR_LOOKUP_TIMEOUT)
+            if matches is None:
+                logger.warning('[afc_pn532 %s] Spoolman lookup timed out before '
+                               'neighbor rewind, ignoring late result for UID %s',
+                               reader.lane, uid)
+            elif not self.printer.is_shutdown():
+                self._apply_spool_result(lane, reader, _uid_normalize(uid), matches,
+                                         generation, previous_spool_id,
+                                         parse_on_miss, moonraker)
         return True
 
     def _lookup_spool_worker(self, moonraker, lane, reader, uid, metadata=None,
                              generation=None, previous_spool_id=None,
-                             parse_on_miss=False):
+                             parse_on_miss=False, completion=None):
         uid = _uid_normalize(uid)
         result = self._spoolman_request(
             moonraker, 'GET', '/v1/spool?tag=%s' % quote(uid, safe=''))
@@ -1476,6 +1515,10 @@ class AFCPN532Manager:
             created = self._create_spool_worker(moonraker, uid, metadata)
             if created is not None:
                 matches = [created]
+        if completion is not None:
+            # A late completion cannot trigger a new read after rewind.
+            self.reactor.async_complete(completion, matches)
+            return
         self._queue_spool_result(lane, reader, uid, matches, generation,
                                  previous_spool_id, parse_on_miss,
                                  moonraker)

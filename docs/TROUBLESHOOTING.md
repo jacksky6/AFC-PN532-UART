@@ -94,6 +94,12 @@ each unit skips neighbor clearance. Other lanes pulse their left neighbor
 only when the initial stationary read already finds a UID. No neighbor spool
 assignment or loaded filament is required.
 
+Look for `N20 forward pulse complete` followed by `N20 reverse pulse complete`
+for the same left lane in `afc_pn532.log`. Both directions must be configured
+in AFC. A scan interrupted by a motion or sensor fault may leave slack. Check
+the spool before starting another scan. The standalone motor test always
+leaves the spool unwound.
+
 Test the left motor directly with `RFID_HUB_MOTOR_TEST` and adjust the global
 `neighbor_clear_time` and `neighbor_clear_speed` for the rotation needed to
 move the tag out of range. Watch for a roller slipping or a spool stalling. This is one timed
